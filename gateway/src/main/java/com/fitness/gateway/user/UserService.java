@@ -7,41 +7,62 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
+
+import java.time.Duration;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class UserService {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(3);
+
     private final WebClient userServiceWebClient;
 
-    public Mono<Boolean> validateUser(String userId) {
-        log.info("Calling User Validation API for userId: {}", userId);
-            return userServiceWebClient.get()
-                    .uri("/api/users/{userId}/validate", userId)
-                    .retrieve()
-                    .bodyToMono(Boolean.class)
-                    .onErrorResume(WebClientResponseException.class, e -> {
-                        if (e.getStatusCode() == HttpStatus.NOT_FOUND)
-                            return Mono.error(new RuntimeException("User Not Found: " + userId));
-                        else if (e.getStatusCode() == HttpStatus.BAD_REQUEST)
-                            return Mono.error(new RuntimeException("Invalid Request: " + userId));
-                        return Mono.error(new RuntimeException("Unexpected error: " + e.getMessage()));
-                    });
-        }
+    /**
+     * Whether the subject already has an account.
+     *
+     * <p>A 404 means "not provisioned yet", which is the normal first-login case,
+     * so it resolves to {@code false} rather than raising. Only genuine failures
+     * (timeouts, 5xx) propagate, and the caller treats those as non-fatal.
+     */
+    public Mono<Boolean> validateUser(String keycloakId) {
+        return userServiceWebClient.get()
+                .uri("/api/users/{userId}/validate", keycloakId)
+                .retrieve()
+                .bodyToMono(Boolean.class)
+                .timeout(TIMEOUT)
+                .onErrorResume(WebClientResponseException.NotFound.class, e -> Mono.just(false))
+                .defaultIfEmpty(false);
+    }
 
     public Mono<UserResponse> registerUser(RegisterRequest request) {
-        log.info("Calling User Registration API for email: {}", request.getEmail());
+        log.info("Provisioning user for Keycloak subject {}", request.getKeycloakId());
         return userServiceWebClient.post()
                 .uri("/api/users/register")
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(UserResponse.class)
+                .timeout(TIMEOUT)
+                // One retry with backoff covers a rolling restart of the user service.
+                // 4xx responses are not retried - they will fail identically.
+                .retryWhen(Retry.backoff(1, Duration.ofMillis(300))
+                        .filter(this::isRetryable))
                 .onErrorResume(WebClientResponseException.class, e -> {
-                    if (e.getStatusCode() == HttpStatus.BAD_REQUEST)
-                        return Mono.error(new RuntimeException("Bad Request: " + e.getMessage()));
-                    else if (e.getStatusCode() == HttpStatus.INTERNAL_SERVER_ERROR)
-                        return Mono.error(new RuntimeException("Internal Server Error: " + e.getMessage()));
-                    return Mono.error(new RuntimeException("Unexpected error: " + e.getMessage()));
+                    if (e.getStatusCode() == HttpStatus.CONFLICT) {
+                        // Another request for the same user won the race. Not an error.
+                        return Mono.empty();
+                    }
+                    log.warn("User provisioning failed with {}: {}", e.getStatusCode(), e.getMessage());
+                    return Mono.empty();
                 });
+    }
+
+    private boolean isRetryable(Throwable error) {
+        if (error instanceof WebClientResponseException wcre) {
+            return wcre.getStatusCode().is5xxServerError();
+        }
+        return true;
     }
 }

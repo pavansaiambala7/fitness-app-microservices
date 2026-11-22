@@ -1,16 +1,20 @@
 package com.fitness.aiservice.controller;
 
+import com.fitness.aiservice.config.EmbeddingConfig;
 import com.fitness.aiservice.dto.ChunkDTO;
 import com.fitness.aiservice.dto.RagChunkMatchDTO;
 import com.fitness.aiservice.dto.RagQueryRequest;
 import com.fitness.aiservice.model.Recommendation;
 import com.fitness.aiservice.service.FitnessKnowledgeBaseService;
 import com.fitness.aiservice.service.RecommendationService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,75 +26,97 @@ public class RecommendationController {
     private final RecommendationService recommendationService;
     private final FitnessKnowledgeBaseService knowledgeBaseService;
 
+    @Value("${rag.chunking.max-segment-tokens:180}")
+    private int maxSegmentTokens;
+
+    @Value("${rag.chunking.max-overlap-tokens:36}")
+    private int maxOverlapTokens;
+
+    /**
+     * Kept for compatibility with existing clients. The path id must match the
+     * caller: silently serving the caller's own data for someone else's id would
+     * be confusing, and serving the requested id would be an access-control hole.
+     */
     @GetMapping("/user/{userId}")
-    public ResponseEntity<List<Recommendation>> getUserRecommendation(@PathVariable String userId) {
-        return ResponseEntity.ok(recommendationService.getUserRecommendation(userId));
+    public ResponseEntity<List<Recommendation>> getUserRecommendations(
+            @RequestHeader("X-User-ID") String callerId,
+            @PathVariable String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        if (!callerId.equals(userId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return ResponseEntity.ok(recommendationService.getUserRecommendations(callerId, page, size));
+    }
+
+    /** Recommendations for the caller, without needing to know their own id. */
+    @GetMapping("/me")
+    public ResponseEntity<List<Recommendation>> getMyRecommendations(
+            @RequestHeader("X-User-ID") String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseEntity.ok(recommendationService.getUserRecommendations(userId, page, size));
     }
 
     @GetMapping("/activity/{activityId}")
-    public ResponseEntity<Recommendation> getActivityRecommendation(@PathVariable String activityId) {
-        return ResponseEntity.ok(recommendationService.getActivityRecommendation(activityId));
+    public ResponseEntity<Recommendation> getActivityRecommendation(
+            @RequestHeader("X-User-ID") String userId,
+            @PathVariable String activityId) {
+        return ResponseEntity.ok(recommendationService.getActivityRecommendation(userId, activityId));
     }
 
-    /**
-     * Retrieves all unstructured knowledge chunks with optional category filter (e.g. WORKOUT, DIET)
-     */
     @GetMapping("/rag/chunks")
-    public ResponseEntity<List<ChunkDTO>> getRagChunks(@RequestParam(required = false, defaultValue = "ALL") String category) {
+    public ResponseEntity<List<ChunkDTO>> getRagChunks(
+            @RequestParam(required = false, defaultValue = "ALL") String category) {
         return ResponseEntity.ok(knowledgeBaseService.getAllChunks(category));
     }
 
-    /**
-     * Performs a semantic similarity search across ingested workout and diet knowledge chunks
-     */
     @PostMapping("/rag/query")
-    public ResponseEntity<List<RagChunkMatchDTO>> queryRagChunks(@RequestBody RagQueryRequest request) {
-        int max = request.getMaxResults() > 0 ? request.getMaxResults() : 4;
-        double minScore = request.getMinScore() > 0 ? request.getMinScore() : 0.50;
-        List<RagChunkMatchDTO> matches = knowledgeBaseService.queryMatches(
+    public ResponseEntity<List<RagChunkMatchDTO>> queryRagChunks(@Valid @RequestBody RagQueryRequest request) {
+        return ResponseEntity.ok(knowledgeBaseService.queryMatches(
                 request.getQuery(),
                 request.getCategory(),
-                max,
-                minScore
-        );
-        return ResponseEntity.ok(matches);
+                request.getMaxResults() != null ? request.getMaxResults() : 0,
+                request.getMinScore()));
     }
 
-    /**
-     * Re-indexes and chunks all unstructured knowledge documents
-     */
     @PostMapping("/rag/reindex")
     public ResponseEntity<Map<String, Object>> reindexKnowledgeBase() {
         knowledgeBaseService.ingestKnowledgeBase();
-        List<ChunkDTO> all = knowledgeBaseService.getAllChunks("ALL");
-
-        Map<String, Object> resp = new HashMap<>();
-        resp.put("status", "SUCCESS");
-        resp.put("message", "Knowledge base reindexed and chunked successfully.");
-        resp.put("totalChunks", all.size());
-        resp.put("workoutChunks", all.stream().filter(c -> "WORKOUT".equalsIgnoreCase(c.getCategory())).count());
-        resp.put("dietChunks", all.stream().filter(c -> "DIET".equalsIgnoreCase(c.getCategory())).count());
-
-        return ResponseEntity.ok(resp);
+        return ResponseEntity.ok(ragStats("Knowledge base reindexed."));
     }
 
-    /**
-     * Returns summary statistics of the RAG chunking engine
-     */
     @GetMapping("/rag/stats")
     public ResponseEntity<Map<String, Object>> getRagStats() {
+        return ResponseEntity.ok(ragStats(null));
+    }
+
+    private Map<String, Object> ragStats(String message) {
         List<ChunkDTO> all = knowledgeBaseService.getAllChunks("ALL");
-        long workoutCount = all.stream().filter(c -> "WORKOUT".equalsIgnoreCase(c.getCategory())).count();
-        long dietCount = all.stream().filter(c -> "DIET".equalsIgnoreCase(c.getCategory())).count();
 
-        Map<String, Object> stats = new HashMap<>();
+        Map<String, Object> stats = new LinkedHashMap<>();
+        if (message != null) {
+            stats.put("status", "SUCCESS");
+            stats.put("message", message);
+        }
         stats.put("totalChunks", all.size());
-        stats.put("workoutChunks", workoutCount);
-        stats.put("dietChunks", dietCount);
-        stats.put("chunkingStrategy", "LangChain4j Recursive Segment Splitter");
-        stats.put("segmentSizeChars", 600);
-        stats.put("overlapChars", 120);
+        stats.put("workoutChunks", all.stream().filter(c -> "WORKOUT".equalsIgnoreCase(c.getCategory())).count());
+        stats.put("dietChunks", all.stream().filter(c -> "DIET".equalsIgnoreCase(c.getCategory())).count());
+        stats.put("sources", all.stream().map(ChunkDTO::getSource).distinct().sorted().toList());
 
-        return ResponseEntity.ok(stats);
+        // Reported from the live configuration, not hardcoded - these used to be
+        // literals that kept saying 600/120 whatever the service was actually using.
+        stats.put("chunkingStrategy", "Markdown section split, then token-aware recursive split with overlap");
+        stats.put("segmentSizeTokens", maxSegmentTokens);
+        stats.put("overlapTokens", maxOverlapTokens);
+        stats.put("embeddingModel", "all-MiniLM-L6-v2");
+        stats.put("embeddingDimension", EmbeddingConfig.EMBEDDING_DIMENSION);
+        stats.put("similarityMetric", "cosine (reported as LangChain4j relevance = (cosine + 1) / 2)");
+        stats.put("minRelevanceThreshold", knowledgeBaseService.getConfiguredMinRelevance());
+        stats.put("averageTokensPerChunk", all.isEmpty() ? 0
+                : all.stream().mapToInt(ChunkDTO::getTokenCount).average().orElse(0));
+        stats.put("maxTokensInAnyChunk", all.stream().mapToInt(ChunkDTO::getTokenCount).max().orElse(0));
+
+        return stats;
     }
 }

@@ -9,9 +9,12 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @Entity
-@Table(name = "activities")
+@Table(name = "activities", indexes = {
+        @Index(name = "idx_activities_user_start", columnList = "userId,startTime")
+})
 @Data
 @Builder
 @AllArgsConstructor
@@ -28,15 +31,32 @@ public class Activity {
     @Column(nullable = false)
     private ActivityType type;
 
-    private Integer duration; // in minutes
+    /** Minutes. */
+    @Column(nullable = false)
+    private Integer duration;
 
+    @Column(nullable = false)
     private Integer caloriesBurned;
+
+    /** True when caloriesBurned was estimated from MET rather than supplied by the client. */
+    @Builder.Default
+    private boolean caloriesEstimated = false;
 
     private Integer stepsCount;
 
-    private String intensity; // LOW, MEDIUM, HIGH
+    private Integer averageHeartRate;
 
+    private Double distanceKm;
+
+    @Enumerated(EnumType.STRING)
+    private Intensity intensity;
+
+    @Column(nullable = false)
     private LocalDateTime startTime;
+
+    @Convert(converter = MetricsConverter.class)
+    @Column(columnDefinition = "TEXT")
+    private Map<String, Object> additionalMetrics;
 
     @CreationTimestamp
     private LocalDateTime createdAt;
@@ -44,4 +64,3 @@ public class Activity {
     @UpdateTimestamp
     private LocalDateTime updatedAt;
 }
-

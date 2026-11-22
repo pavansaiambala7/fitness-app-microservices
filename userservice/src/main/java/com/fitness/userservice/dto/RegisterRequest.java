@@ -11,13 +11,15 @@ public class RegisterRequest {
     @Email(message = "Invalid email format")
     private String email;
 
-    @NotBlank(message = "Password is required")
-    @Size(min = 6, message = "Password must have atleast 6 characters")
+    /**
+     * Optional. Users provisioned from Keycloak have no local password —
+     * Keycloak owns their credentials.
+     */
+    @Size(min = 8, message = "Password must have at least 8 characters")
     private String password;
 
     private String keycloakId;
 
     private String firstName;
     private String lastName;
-
 }

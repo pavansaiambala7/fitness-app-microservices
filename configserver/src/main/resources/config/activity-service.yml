@@ -11,9 +11,10 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: ${JPA_DDL_AUTO:update}
     database-platform: org.hibernate.dialect.MySQLDialect
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
+    open-in-view: false
     properties:
       hibernate:
         format_sql: true
@@ -37,3 +38,19 @@ rabbitmq:
     name: activity.queue
   routing:
     key: activity.tracking
+  # Must match ai-service.yml exactly: RabbitMQ refuses a redeclaration whose
+  # arguments differ from the existing queue.
+  dlx:
+    name: fitness.exchange.dlx
+  dlq:
+    name: activity.queue.dlq
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true

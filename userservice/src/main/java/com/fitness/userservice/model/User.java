@@ -8,10 +8,13 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "users")
+@Table(name = "users", indexes = {
+        @Index(name = "idx_users_keycloak_id", columnList = "keycloakId", unique = true)
+})
 @Data
 @Builder
 @NoArgsConstructor
@@ -24,18 +27,39 @@ public class User {
     @Column(unique = true, nullable = false)
     private String email;
 
+    @Column(unique = true)
     private String keycloakId;
 
-    @Column(nullable = false)
+    /** BCrypt hash. Null for users provisioned through Keycloak, which owns their credentials. */
     private String password;
+
     private String firstName;
     private String lastName;
 
-    private Integer age;
+    // --- Body metrics used to derive BMR / TDEE / macro targets ---
+    private LocalDate dateOfBirth;
+
+    @Enumerated(EnumType.STRING)
+    private Gender gender;
+
     private Double weightKg;
     private Double heightCm;
+
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    private ActivityLevel activityLevel = ActivityLevel.MODERATELY_ACTIVE;
+
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    private FitnessGoal fitnessGoal = FitnessGoal.MAINTENANCE;
+
+    /**
+     * Explicit override. When null the goal is computed from BMR/TDEE on read,
+     * so the target tracks weight changes instead of going stale.
+     */
     private Integer dailyCalorieGoal;
-    private String fitnessGoal; // e.g. "WEIGHT_LOSS", "MUSCLE_GAIN", "ENDURANCE"
+
+    private Integer dailyStepGoal;
 
     @Enumerated(EnumType.STRING)
     @Builder.Default
@@ -47,4 +71,3 @@ public class User {
     @UpdateTimestamp
     private LocalDateTime updatedAt;
 }
-

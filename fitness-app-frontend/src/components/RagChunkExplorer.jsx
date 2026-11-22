@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -39,33 +39,36 @@ const RagChunkExplorer = ({ open, onClose }) => {
   const [loading, setLoading] = useState(true);
   const [reindexing, setReindexing] = useState(false);
   const [reindexMsg, setReindexMsg] = useState(null);
+  const [error, setError] = useState(null);
 
   // Semantic query state
   const [query, setQuery] = useState('');
   const [queryResults, setQueryResults] = useState(null);
   const [searching, setSearching] = useState(false);
 
-  useEffect(() => {
-    if (open) {
-      loadData();
-    }
-  }, [open, tab]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [chunksRes, statsRes] = await Promise.all([
         getRagChunks(tab),
         getRagStats()
       ]);
-      setChunks(chunksRes.data || []);
-      setStats(statsRes.data || null);
+      setChunks(chunksRes || []);
+      setStats(statsRes || null);
+      setError(null);
     } catch (err) {
-      console.error("Error loading RAG chunks:", err);
+      setError(err.userMessage);
+      setChunks([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [tab]);
+
+  useEffect(() => {
+    if (open) {
+      loadData();
+    }
+  }, [open, loadData]);
 
   const handleSearch = async (e) => {
     if (e) e.preventDefault();
@@ -76,9 +79,11 @@ const RagChunkExplorer = ({ open, onClose }) => {
     setSearching(true);
     try {
       const res = await queryRagKnowledge(query, tab === 'ALL' ? null : tab, 4);
-      setQueryResults(res.data || []);
+      setQueryResults(res || []);
+      setError(null);
     } catch (err) {
-      console.error("Error executing semantic search:", err);
+      setError(err.userMessage);
+      setQueryResults([]);
     } finally {
       setSearching(false);
     }
@@ -89,10 +94,12 @@ const RagChunkExplorer = ({ open, onClose }) => {
     setReindexMsg(null);
     try {
       const res = await reindexRagKnowledge();
-      setReindexMsg(`Successfully re-indexed and chunked ${res.data.totalChunks || 18} knowledge segments!`);
+      setReindexMsg(`Re-indexed ${res.totalChunks} chunks from ${res.sources?.length ?? 0} documents.`);
       loadData();
     } catch (err) {
-      setReindexMsg("Re-indexing completed in fallback cache mode.");
+      setReindexMsg(err.isRateLimited
+        ? 'Reindex is rate limited to protect the embedding model. ' + err.userMessage
+        : `Reindex failed: ${err.userMessage}`);
     } finally {
       setReindexing(false);
     }
@@ -142,26 +149,29 @@ const RagChunkExplorer = ({ open, onClose }) => {
           <Grid item xs={6} sm={3}>
             <Paper sx={{ p: 1.5, background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: 2, textAlign: 'center' }}>
               <Typography variant="caption" sx={{ color: '#94a3b8' }}>Total Chunks</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, color: '#38bdf8' }}>{stats?.totalChunks || 18}</Typography>
+              <Typography variant="h6" sx={{ fontWeight: 700, color: '#38bdf8' }}>{stats?.totalChunks ?? '-'}</Typography>
             </Paper>
           </Grid>
           <Grid item xs={6} sm={3}>
             <Paper sx={{ p: 1.5, background: 'rgba(168, 85, 247, 0.1)', border: '1px solid rgba(168, 85, 247, 0.3)', borderRadius: 2, textAlign: 'center' }}>
               <Typography variant="caption" sx={{ color: '#94a3b8' }}>Workout Chunks</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, color: '#c084fc' }}>{stats?.workoutChunks || 9}</Typography>
+              <Typography variant="h6" sx={{ fontWeight: 700, color: '#c084fc' }}>{stats?.workoutChunks ?? '-'}</Typography>
             </Paper>
           </Grid>
           <Grid item xs={6} sm={3}>
             <Paper sx={{ p: 1.5, background: 'rgba(52, 211, 153, 0.1)', border: '1px solid rgba(52, 211, 153, 0.3)', borderRadius: 2, textAlign: 'center' }}>
               <Typography variant="caption" sx={{ color: '#94a3b8' }}>Diet & Nutrition</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, color: '#34d399' }}>{stats?.dietChunks || 9}</Typography>
+              <Typography variant="h6" sx={{ fontWeight: 700, color: '#34d399' }}>{stats?.dietChunks ?? '-'}</Typography>
             </Paper>
           </Grid>
           <Grid item xs={6} sm={3}>
             <Paper sx={{ p: 1.5, background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: 2, textAlign: 'center' }}>
-              <Typography variant="caption" sx={{ color: '#94a3b8' }}>Chunk Size / Overlap</Typography>
+              <Typography variant="caption" sx={{ color: '#94a3b8' }}>Chunk / Overlap (tokens)</Typography>
               <Typography variant="body2" sx={{ fontWeight: 700, color: '#fbbf24', mt: 0.5 }}>
-                {stats?.segmentSizeChars || 600}c / {stats?.overlapChars || 120}c
+                {stats?.segmentSizeTokens ?? '-'}t / {stats?.overlapTokens ?? '-'}t
+              </Typography>
+              <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+                max seen {stats?.maxTokensInAnyChunk ?? '-'} / 256
               </Typography>
             </Paper>
           </Grid>
@@ -219,8 +229,14 @@ const RagChunkExplorer = ({ open, onClose }) => {
           </Button>
         </Stack>
 
+        {error && (
+          <Alert severity="error" sx={{ mb: 2, background: 'rgba(239, 68, 68, 0.15)', color: '#fca5a5', border: '1px solid #ef4444' }}>
+            {error}
+          </Alert>
+        )}
+
         {reindexMsg && (
-          <Alert severity="success" sx={{ mb: 2, background: 'rgba(16, 185, 129, 0.15)', color: '#6ee7b7', border: '1px solid #10b981' }}>
+          <Alert severity="info" sx={{ mb: 2, background: 'rgba(16, 185, 129, 0.15)', color: '#6ee7b7', border: '1px solid #10b981' }}>
             {reindexMsg}
           </Alert>
         )}
@@ -237,9 +253,9 @@ const RagChunkExplorer = ({ open, onClose }) => {
               '& .Mui-selected': { color: '#38bdf8 !important' }
             }}
           >
-            <Tab label={`All Chunks (${stats?.totalChunks || chunks.length})`} value="ALL" icon={<LayersIcon fontSize="small" />} iconPosition="start" />
-            <Tab label={`Workouts (${stats?.workoutChunks || 9})`} value="WORKOUT" icon={<FitnessCenterIcon fontSize="small" />} iconPosition="start" />
-            <Tab label={`Diet & Nutrition (${stats?.dietChunks || 9})`} value="DIET" icon={<RestaurantIcon fontSize="small" />} iconPosition="start" />
+            <Tab label={`All Chunks (${stats?.totalChunks ?? chunks.length})`} value="ALL" icon={<LayersIcon fontSize="small" />} iconPosition="start" />
+            <Tab label={`Workouts (${stats?.workoutChunks ?? '-'})`} value="WORKOUT" icon={<FitnessCenterIcon fontSize="small" />} iconPosition="start" />
+            <Tab label={`Diet & Nutrition (${stats?.dietChunks ?? '-'})`} value="DIET" icon={<RestaurantIcon fontSize="small" />} iconPosition="start" />
           </Tabs>
         </Box>
 
@@ -307,7 +323,7 @@ const RagChunkExplorer = ({ open, onClose }) => {
                       </Typography>
                     </Stack>
                     <Stack direction="row" spacing={1}>
-                      <Chip label={`Chunk ${chunk.chunkIndex + 1}/${chunk.totalChunks}`} size="small" sx={{ background: '#0f172a', color: '#94a3b8' }} />
+                      <Chip label={`Chunk ${chunk.chunkIndex + 1}/${chunk.totalChunks} - ${chunk.tokenCount}t`} size="small" sx={{ background: '#0f172a', color: '#94a3b8' }} />
                       <Chip label={`${chunk.charLength} chars`} size="small" sx={{ background: '#0f172a', color: '#94a3b8' }} />
                     </Stack>
                   </Stack>

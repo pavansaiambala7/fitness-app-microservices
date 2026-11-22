@@ -4,46 +4,49 @@ import com.fitness.activityservice.dto.ActivityRequest;
 import com.fitness.activityservice.dto.ActivityResponse;
 import com.fitness.activityservice.dto.ActivityStatsDTO;
 import com.fitness.activityservice.service.ActivityService;
-import lombok.AllArgsConstructor;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-
+/**
+ * Every endpoint is scoped to the caller. X-User-ID is stamped by the gateway from
+ * the verified JWT and is required - there is deliberately no unscoped fallback,
+ * which previously exposed every user's activities to an anonymous caller.
+ */
 @RestController
 @RequestMapping("/api/activities")
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class ActivityController {
 
-    private ActivityService activityService;
+    private final ActivityService activityService;
 
     @PostMapping
     public ResponseEntity<ActivityResponse> trackActivity(
-            @RequestBody ActivityRequest request,
-            @RequestHeader(value = "X-User-ID", required = false) String userId) {
-        if (userId != null && !userId.isBlank()) {
-            request.setUserId(userId);
-        }
-        return ResponseEntity.ok(activityService.trackActivity(request));
+            @RequestHeader("X-User-ID") String userId,
+            @Valid @RequestBody ActivityRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(activityService.trackActivity(userId, request));
     }
 
     @GetMapping
-    public ResponseEntity<List<ActivityResponse>> getActivities(
-            @RequestHeader(value = "X-User-ID", required = false) String userId) {
-        if (userId != null && !userId.isBlank()) {
-            return ResponseEntity.ok(activityService.getUserActivities(userId));
-        }
-        return ResponseEntity.ok(activityService.getAllActivities());
+    public ResponseEntity<Page<ActivityResponse>> getActivities(
+            @RequestHeader("X-User-ID") String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(activityService.getUserActivities(userId, page, size));
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<ActivityStatsDTO> getLiveStats() {
-        return ResponseEntity.ok(activityService.getLiveStats());
+    public ResponseEntity<ActivityStatsDTO> getLiveStats(@RequestHeader("X-User-ID") String userId) {
+        return ResponseEntity.ok(activityService.getLiveStats(userId));
     }
 
     @GetMapping("/{activityId}")
-    public ResponseEntity<ActivityResponse> getActivity(@PathVariable String activityId) {
-        return ResponseEntity.ok(activityService.getActivityById(activityId));
+    public ResponseEntity<ActivityResponse> getActivity(
+            @RequestHeader("X-User-ID") String userId,
+            @PathVariable String activityId) {
+        return ResponseEntity.ok(activityService.getActivityById(userId, activityId));
     }
 }
-

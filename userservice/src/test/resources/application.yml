@@ -1,0 +1,21 @@
+# Shadows src/main/resources/application.yml on the test classpath (test-classes
+# precedes classes), so the non-optional configserver import declared there does
+# not apply. Test slices must not reach out to the config server or Eureka.
+spring:
+  application:
+    name: user-service
+  cloud:
+    config:
+      enabled: false
+  main:
+    banner-mode: "off"
+
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
+
+logging:
+  level:
+    root: WARN

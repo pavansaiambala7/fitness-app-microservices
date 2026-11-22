@@ -1,54 +1,47 @@
 package com.fitness.aiservice.service;
 
-import com.fitness.aiservice.model.Activity;
+import com.fitness.aiservice.exception.RecommendationPendingException;
 import com.fitness.aiservice.model.Recommendation;
 import com.fitness.aiservice.repository.RecommendationRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 
+/**
+ * Read path for stored recommendations.
+ *
+ * <p>This service deliberately does not generate anything on read. The previous
+ * version fabricated a plausible-looking activity ("CARDIO, 45 minutes, 450
+ * kcal") for any unknown id and ran it through the model, so a user was shown
+ * confident advice about a session they never did - and, since the dashboard
+ * polled every five seconds, each poll spent another model call to do it.
+ * Generation belongs in the message listener; a read either finds a
+ * recommendation or reports that one is still pending.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class RecommendationService {
-    private final RecommendationRepository recommendationRepository;
-    private final ActivityAIService activityAIService;
 
-    public List<Recommendation> getUserRecommendation(String userId) {
-        List<Recommendation> recommendations = recommendationRepository.findByUserId(userId);
-        if (recommendations.isEmpty()) {
-            Activity defaultActivity = Activity.builder()
-                    .id("sample-act-" + System.currentTimeMillis())
-                    .userId(userId)
-                    .type("RUNNING")
-                    .duration(30)
-                    .caloriesBurned(320)
-                    .build();
-            Recommendation rec = activityAIService.generateRecommendation(defaultActivity);
-            try {
-                recommendationRepository.save(rec);
-            } catch (Exception e) {
-                log.warn("Repository save bypassed for dynamic recommendation: {}", e.getMessage());
-            }
-            return List.of(rec);
-        }
-        return recommendations;
+    private static final int MAX_PAGE_SIZE = 50;
+
+    private final RecommendationRepository recommendationRepository;
+
+    public List<Recommendation> getUserRecommendations(String userId, int page, int size) {
+        int capped = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        Page<Recommendation> results = recommendationRepository
+                .findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(Math.max(page, 0), capped));
+        return results.getContent();
     }
 
-    public Recommendation getActivityRecommendation(String activityId) {
-        return recommendationRepository.findByActivityId(activityId)
-                .orElseGet(() -> {
-                    Activity activity = Activity.builder()
-                            .id(activityId)
-                            .userId("user-101")
-                            .type("CARDIO")
-                            .duration(45)
-                            .caloriesBurned(450)
-                            .build();
-                    return activityAIService.generateRecommendation(activity);
-                });
+    public Recommendation getActivityRecommendation(String userId, String activityId) {
+        return recommendationRepository.findByActivityIdAndUserId(activityId, userId)
+                .orElseThrow(() -> new RecommendationPendingException(
+                        "No recommendation yet for activity " + activityId
+                                + ". It is generated asynchronously shortly after the activity is logged."));
     }
 }
-

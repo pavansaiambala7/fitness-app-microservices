@@ -1,23 +1,16 @@
 package com.fitness.gateway.user;
 
-import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+/**
+ * Provisioning payload sent to the user service. There is no password field:
+ * Keycloak owns credentials for these accounts, and the placeholder the gateway
+ * used to send ("dummy@123123") gave every synced user the same known secret.
+ */
 @Data
 public class RegisterRequest {
-    @NotBlank(message = "Email is required")
-    @Email(message = "Invalid email format")
     private String email;
-
-    @NotBlank(message = "Password is required")
-    @Size(min = 6, message = "Password must have atleast 6 characters")
-    private String password;
-
     private String keycloakId;
-
     private String firstName;
     private String lastName;
-
 }
