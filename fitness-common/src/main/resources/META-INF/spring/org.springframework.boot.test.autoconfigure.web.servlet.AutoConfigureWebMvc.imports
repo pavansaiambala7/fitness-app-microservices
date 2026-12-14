@@ -1,0 +1,2 @@
+com.fitness.common.autoconfigure.CommonWebAutoConfiguration
+com.fitness.common.autoconfigure.ResourceServerSecurityAutoConfiguration

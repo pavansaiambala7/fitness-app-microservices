@@ -1,41 +1,47 @@
-spring:
-  application:
-    name: api-gateway
-  cloud:
-    gateway:
-      globalcors:
-        corsConfigurations:
-          '[/**]':
-            allowedOrigins: "*"
-            allowedMethods:
-              - GET
-              - POST
-              - PUT
-              - DELETE
-              - OPTIONS
-            allowedHeaders: "*"
-      routes:
-        - id: user-service
-          uri: lb://USER-SERVICE
-          predicates:
-            - Path=/api/users/**
-
-        - id: activity-service
-          uri: lb://ACTIVITY-SERVICE
-          predicates:
-            - Path=/api/activities/**
-
-        - id: ai-service
-          uri: lb://AI-SERVICE
-          predicates:
-            - Path=/api/recommendations/**
-
 server:
   port: 8080
 
-eureka:
-  client:
-    serviceUrl:
-      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
-  instance:
-    prefer-ip-address: true
+# Routes are Java RouterFunctions (com.fitness.gateway.routing.GatewayRoutes), not YAML.
+
+fitness:
+  security:
+    # Login and registration are the only calls that can arrive without a token.
+    public-paths:
+      - /api/auth/**
+
+gateway:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    # Sustained 120 req/min per signed-in user, burstable to 120.
+    default-tier:
+      capacity: 120
+      refill-tokens: 120
+      refill-period: 60s
+    # Callers without a token, keyed by IP.
+    anonymous-tier:
+      capacity: 30
+      refill-tokens: 30
+      refill-period: 60s
+    routes:
+      # Login and register, per IP: slows down password guessing and account spam.
+      "[/api/auth]":
+        capacity: 10
+        refill-tokens: 10
+        refill-period: 60s
+      # Polled by the dashboard.
+      "[/api/activities/stats]":
+        capacity: 60
+        refill-tokens: 60
+        refill-period: 60s
+      # Each embeds a query against the vector store.
+      "[/api/recommendations/rag/query]":
+        capacity: 20
+        refill-tokens: 20
+        refill-period: 60s
+      # Re-embeds the whole knowledge base (admin only, and rarely legitimate).
+      "[/api/recommendations/rag/reindex]":
+        capacity: 2
+        refill-tokens: 2
+        refill-period: 300s

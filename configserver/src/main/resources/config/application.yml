@@ -1,0 +1,37 @@
+# Shared by every client of the config server. Spring Cloud Config serves application.yml to
+# all applications and <name>.yml (user-service.yml, ...) on top of it, so settings common to
+# every service live here once.
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+fitness:
+  security:
+    jwt:
+      # Every service validates tokens with this key and the user service signs them with it.
+      # The default is for local runs only; docker-compose and any real deployment must set
+      # JWT_SECRET (generate one with: openssl rand -base64 48).
+      secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LXJlcGxhY2Utd2l0aC1KV1RfU0VDUkVULWluLWFueS1yZWFsLWVudiEh}
+      issuer: fitness-platform
+      user-token-ttl: 24h
+      service-token-ttl: 5m
+
+logging:
+  pattern:
+    # Every line carries the service, the request's correlation id and the user, from the MDC:
+    #   INFO [activity-service,4f1c...,7b2e...] Published activity ...
+    level: "%5p [${spring.application.name:},%X{requestId:-},%X{userId:-}]"

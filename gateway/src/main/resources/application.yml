@@ -2,4 +2,24 @@ spring:
   application:
     name: api-gateway
   config:
-    import: optional:configserver:http://localhost:8888
+    # Not optional: if the config server is unreachable the service must fail fast
+    # rather than boot on defaults with the wrong port and no service registry.
+    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      # Survives a config server that is still starting, which is the common case
+      # under docker-compose.
+      retry:
+        initial-interval: 2000
+        max-attempts: 10
+        max-interval: 10000
+      fail-fast: true
+
+eureka:
+  client:
+    # Gateway MVC registers its own ClientHttpRequestFactory. Eureka's default RestTemplate
+    # transport picks that factory up and fails to configure redirects on it ("Unable to set
+    # redirect follow using reflection"), so the gateway could never register or look up
+    # services. The RestClient transport does not have this problem.
+    restclient:
+      enabled: true

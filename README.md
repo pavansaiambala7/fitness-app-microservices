@@ -1,152 +1,193 @@
-# Fitness Application – Cloud-Native Microservices Platform 🏋️‍♂️⚡
+# Fitness Platform — Spring Boot Microservices with RAG Coaching
 
-[![Java 17+](https://img.shields.io/badge/Java-17%2B-007396?style=for-the-badge&logo=openjdk&logoColor=white)](https://www.oracle.com/java/)
+[![Java 21](https://img.shields.io/badge/Java-21-007396?style=for-the-badge&logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot 3.4](https://img.shields.io/badge/Spring%20Boot-3.4-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2024.0-6DB33F?style=for-the-badge&logo=spring&logoColor=white)](https://spring.io/projects/spring-cloud)
-[![React.js](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://reactjs.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?style=for-the-badge&logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![LangChain4j](https://img.shields.io/badge/LangChain4j-0.36-FF6F61?style=for-the-badge&logo=chainlink&logoColor=white)](https://github.com/langchain4j/langchain4j)
-[![Google Gemini AI](https://img.shields.io/badge/Google%20Gemini-AI-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Docker](https://img.shields.io/badge/Docker-Enabled-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
+[![RabbitMQ](https://img.shields.io/badge/RabbitMQ-3-FF6600?style=for-the-badge&logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 
-A high-throughput, cloud-native microservices platform engineered for real-time fitness metric tracking, activity aggregation, and AI-powered exercise & nutrition recommendations. Built following strict **Database-Per-Service** architecture, **RAG (Retrieval-Augmented Generation)** knowledge retrieval using `pgvector`, and a responsive **React.js dashboard with 5-second real-time metrics auto-refresh**.
+Log workouts, get personal calorie and macro targets, and receive post-session coaching from
+Google Gemini grounded in a sports-science knowledge base (RAG). Six Spring Boot services, three
+databases, RabbitMQ and a React dashboard, started with one command.
 
----
-
-## 🏛️ System Architecture
-
-![Fitness Application 3D Microservices Architecture](docs/architecture-3d.jpg)
-
-The platform is designed around 6 decoupled, single-responsibility distributed backend services orchestrated via Spring Cloud infrastructure and containerized via Docker Compose:
-
-```
-                                   ┌─────────────────────────────────┐
-                                   │   React.js Real-time Dashboard  │
-                                   │ (5-Second Metric Refresh Loop)  │
-                                   └────────────────┬────────────────┘
-                                                    │
-                                           ┌────────▼────────┐
-                                           │  API Gateway    │
-                                           │   (Port 8080)   │
-                                           └────────┬────────┘
-                                                    │
-                   ┌────────────────────────────────┼────────────────────────────────┐
-                   │                                │                                │
-          ┌────────▼────────┐              ┌────────▼────────┐              ┌────────▼────────┐
-          │  User Service   │              │  Activity MS    │              │  AI Service     │
-          │   (Port 8081)   │              │   (Port 8082)   │              │   (Port 8083)   │
-          └────────┬────────┘              └────────┬────────┘              └────────┬────────┘
-                   │                                │                                │
-          ┌────────▼────────┐              ┌────────▼────────┐              ┌────────▼────────┐
-          │  PostgreSQL DB  │              │    MySQL DB     │              │ PostgreSQL +    │
-          │(fitness_user_db)│              │(fitness_act_db) │              │ pgvector RAG DB │
-          └─────────────────┘              └─────────────────┘              └─────────────────┘
-```
+The code base is written to show the Java and Spring fundamentals behind each feature —
+networking and I/O, concurrency, Servlet and Spring MVC internals, Spring core, JPA/Hibernate,
+validation and error handling, filters/interceptors/AOP, Spring Security and testing — and the
+source comments explain the *why* at each point.
 
 ---
 
-## 🌟 Key Highlights & Architectural Capabilities
+## User journey
 
-### 1. 6-Service Distributed Backend Architecture
-* **[eureka](file:///./eureka)** (Port `8761`): Service Registry and Discovery Server using Netflix Eureka for dynamic client-side load balancing and service lookup.
-* **[configserver](file:///./configserver)** (Port `8888`): Centralized Configuration Management Server serving dynamic environment properties via Spring Cloud Config.
-* **[gateway](file:///./gateway)** (Port `8080`): Edge Spring Cloud API Gateway handling single-entry request routing, rate limiting, and global CORS policies.
-* **[userservice](file:///./userservice)** (Port `8081`): Manages user identity, body metrics, calorie targets, and goal preferences.
-* **[activityservice](file:///./activityservice)** (Port `8082`): Handles workout session tracking, exercise logging, and real-time live performance statistics calculation.
-* **[aiservice](file:///./aiservice)** (Port `8083`): AI Recommendation Engine integrating **LangChain4j**, **Google Gemini AI**, and **pgvector RAG**.
+```
+Sign up ─► Sign in ─► Complete profile ─► Log a workout ─► (async) AI recommendation
+                                              │
+                                              └─► Dashboard: stats, streaks, coaching ─► Activity detail
+```
 
-### 2. Database-Per-Service Isolation
-To maintain strict domain boundaries and independent scalability, each microservice owns a dedicated, isolated database:
+## Architecture
 
-| Microservice | Database Technology | Isolated Schema | Primary Purpose |
-|---|---|---|---|
-| **User Service** | PostgreSQL 15 | `fitness_user_db` | User profiles, body composition, fitness goals |
-| **Activity Service** | MySQL 8.0 | `fitness_activity_db` | Workout logs, duration, calories, activity history |
-| **AI Service** | PostgreSQL + pgvector | `fitness_vector_db` | Sports science RAG knowledge base & vector embeddings |
+```
+                         React dashboard (nginx, :5173)
+                                    │  Authorization: Bearer <JWT>
+                                    ▼
+                       API Gateway (:8080) — Spring Cloud Gateway MVC
+                 JWT check · CORS · token-bucket rate limits · request ids
+          ┌─────────────────────────┼──────────────────────────┐
+          ▼                         ▼                          ▼
+   User Service (:8081)     Activity Service (:8082)     AI Service (:8083)
+   register / login         sessions, sets, stats        RAG + Gemini coaching
+   issues JWTs (HS256)      CSV import/export            long-poll results
+          │                         │   outbox ─► RabbitMQ ─► │
+          ▼                         ▼                          ▼
+     PostgreSQL               MySQL 8                 PostgreSQL + pgvector
 
-### 3. AI Fitness Coach (LangChain4j + Gemini AI + pgvector RAG)
-* **Retrieval-Augmented Generation (RAG)**: Ingests sports biomechanics, aerobic heart-rate zones, and recovery research papers into `pgvector` vector store.
-* **Semantic Context Retrieval**: Queries vector embeddings using cosine similarity to retrieve sports science guidelines tailored to the user's specific workout metrics.
-* **Gemini AI Synthesis**: Passes exercise context and user metrics to Google Gemini AI (`gemini-1.5-flash`) via LangChain4j agents to generate custom training feedback, injury prevention rules, and next-workout suggestions.
+   Eureka (:8761) service discovery  ·  Config Server (:8888) central configuration
+```
 
-### 4. Real-Time React.js Dashboard (5-Second Auto-Refresh)
-* **Live Polling Loop**: Automated background metric polling every **5 seconds** without full-page reloads.
-* **Visual Pulse Badge**: Live status indicator badge showing real-time background sync state and countdown ticker.
-* **Glassmorphism KPI Cards**: Displays live aggregated metrics for Total Calories Burned, Total Duration, Active Workout Streak, and AI Insights.
-* **Interactive Workout Logger**: Embedded dialog for logging new workout sessions with real-time UI updates.
+**Every service validates the token itself.** The user service signs a JWT at login; the
+gateway *and* each service verify its signature, expiry and issuer with the shared secret and
+read the user id from the `sub` claim. No service trusts an identity header, so a request sent
+straight to a service port, around the gateway, still needs a valid token.
 
 ---
 
-## 🛠️ Complete Technology Stack
+## Features by topic
 
-```
-├── Backend Framework:      Java 17+, Spring Boot 3.4.3, Spring Cloud 2024.0.0
-├── Cloud Infrastructure:   Netflix Eureka, Spring Cloud Gateway, Spring Cloud Config
-├── AI Engine:              LangChain4j 0.36.2, Google Gemini AI API, pgvector
-├── Messaging & Async:      Spring AMQP / RabbitMQ
-├── Persistence Layer:      Spring Data JPA, Hibernate, PostgreSQL, MySQL
-├── Frontend Stack:         React.js (Vite), Material-UI (MUI), Redux Toolkit, Axios
-└── Infrastructure:         Docker, Docker Compose
-```
+| Topic | Where to look |
+|---|---|
+| **Java networking & I/O** | `ServiceHttpClient` — JDK `HttpClient` with connect/request timeouts, streaming JSON, `sendAsync`. `GeminiClient` — REST call with retries, exponential backoff and `Retry-After`. CSV export streamed from a MySQL cursor; CSV import parsed line by line. |
+| **Concurrency** | Stats computed by parallel `CompletableFuture`s on a bounded pool. Single-flight profile cache (`ConcurrentHashMap` of futures). `ReentrantReadWriteLock` around the RAG index. Lock-free token bucket and circuit breaker (`AtomicReference` + CAS). Double-checked locking for service tokens. Outbox relay with `SELECT … FOR UPDATE SKIP LOCKED`. |
+| **Core Java** | Records everywhere, sealed interfaces (`HttpOutcome`, `CalorieEstimator`, `FitnessException`), pattern-matching `switch` with record deconstruction and guards, enums carrying behaviour, generics, `EnumMap`, no Lombok. |
+| **Servlet & Spring MVC internals** | Raw `Filter` vs `OncePerRequestFilter`, `HandlerInterceptor`, custom `HandlerMethodArgumentResolver` (`@CurrentUser`), `ConverterFactory`, `DeferredResult` long polling, `StreamingResponseBody`, `ShallowEtagHeaderFilter`, `ErrorController`. |
+| **Spring core** | Constructor injection only (enforced by ArchUnit), `@ConfigurationProperties` records, auto-configuration in `fitness-common`, conditional beans, strategy beans ordered by `@Order`, `ApplicationRunner`, `@Scheduled`, `@Cacheable`. |
+| **JPA, Hibernate & databases** | Flyway migrations with `ddl-auto=validate`, `@OneToMany`/`@ManyToOne`/`@ElementCollection` of embeddable records, three different N+1 fixes (entity graph, page-then-fetch-join, `@BatchSize`), `@Version` + ETag optimistic locking, JPQL constructor projections, Specifications, JDBC batching, auditing, `REQUIRES_NEW`. |
+| **DTOs, validation & errors** | Validation groups, custom constraints (`@MinimumAge`, `@NotInFuture`, class-level `@ConsistentActivity`), `ValidationMessages.properties`, RFC 7807 `ProblemDetail` everywhere through three layers (advice, filter, `/error`). |
+| **Filters, interceptors, AOP & logging** | Correlation id in the MDC, carried gateway → service → RabbitMQ → consumer. `@LogExecutionTime` and `@Auditable` aspects (audit written in its own transaction). |
+| **Spring Security** | Stateless resource servers with an HS256 decoder pinned to one algorithm, roles from a `roles` claim, `@PreAuthorize` (owner, `ADMIN`, `SERVICE`), BCrypt (cost 12), login hardened against user enumeration and timing attacks, per-IP login rate limit. |
+| **Testing & tooling** | ~250 tests: unit, `@WebMvcTest` slices, `@DataJpaTest`/`@SpringBootTest` against real PostgreSQL and MySQL (Testcontainers), JDK `HttpServer` stubs, concurrency tests, ArchUnit rules. Multi-module Maven, JaCoCo. |
+
+### Domain logic
+
+* **Energy targets** — BMR (Mifflin-St Jeor), TDEE, goal-adjusted target with a safety floor
+  (1200 kcal women, 1500 kcal men), protein-first macro split.
+* **Session energy** — Keytel heart-rate formula when heart rate, weight, age and sex are known,
+  otherwise MET × bodyweight × duration. The method used is returned and shown.
+* **Streaks** — real consecutive training days, with a grace day.
+* **RAG** — heading-aware, token-sized chunks; category filters inside the vector store; a
+  calibrated relevance threshold; answers cite their source file. Without a Gemini key a
+  deterministic, retrieval-based recommendation is labelled `RETRIEVAL_FALLBACK`.
 
 ---
 
-## 🐳 Docker Deployment & Quick Start
+## Quick start
 
-Spin up the entire platform including 6 microservices, 3 databases, RabbitMQ, and the React frontend with a single command:
+Requires Docker.
 
 ```bash
-docker-compose up --build
+cp .env.example .env
+# Edit .env: set JWT_SECRET (openssl rand -base64 48) and the three database passwords.
+docker compose up --build
 ```
 
-### 📍 Service Endpoint Reference Matrix
+Open <http://localhost:5173>, **create an account**, complete your profile and log a session.
+The first build takes several minutes; the AI service downloads its embedding model on first start.
 
-| Service / Container | Endpoint / URL | Service Type |
-|---|---|---|
-| **React Dashboard** | `http://localhost:3000` | Web Frontend |
-| **Spring Cloud API Gateway** | `http://localhost:8080` | API Edge Gateway |
-| **Netflix Eureka Dashboard** | `http://localhost:8761` | Service Registry |
-| **Spring Cloud Config Server** | `http://localhost:8888` | Config Management |
-| **User Microservice** | `http://localhost:8081/api/users` | REST API |
-| **Activity Microservice** | `http://localhost:8082/api/activities` | REST API |
-| **AI Microservice** | `http://localhost:8083/api/recommendations` | REST API |
-| **RabbitMQ Management Console** | `http://localhost:15672` | Message Broker UI |
+Optional settings in `.env`:
+
+| Variable | Effect |
+|---|---|
+| `GEMINI_API_KEY` | Enables Gemini coaching. Without it, the retrieval fallback is used and no Gemini call is made. |
+| `FITNESS_ADMIN_EMAIL` / `FITNESS_ADMIN_PASSWORD` | Creates or promotes an administrator at startup (password ≥ 12 characters). Admins can reindex the knowledge base and search users. |
+| `RAG_VECTOR_STORE` | `in-memory` (default) or `pgvector` to persist the index. |
+
+### Endpoints
+
+All browser traffic goes through the gateway on `:8080`.
+
+| | URL |
+|---|---|
+| Dashboard | http://localhost:5173 |
+| API gateway | http://localhost:8080 |
+| Eureka | http://localhost:8761 |
+| Config server | http://localhost:8888/user-service/default |
+| RabbitMQ console | http://localhost:15672 (guest/guest) |
+
+| API | Auth |
+|---|---|
+| `POST /api/auth/register`, `POST /api/auth/login` | public, rate-limited per IP |
+| `GET/PUT /api/users/me`, `GET/POST /api/users/me/measurements` | user |
+| `GET /api/admin/users`, `GET /api/admin/users/{id}/audit` | `ADMIN` |
+| `POST/GET /api/activities`, `GET/PUT/DELETE /api/activities/{id}` | user (own data only) |
+| `GET /api/activities/stats` (ETag), `/export` (CSV), `POST /import` (multipart CSV) | user |
+| `GET /api/recommendations/me`, `/activity/{id}?waitSeconds=20` (long poll) | user |
+| `GET /api/recommendations/rag/chunks`, `/stats`, `POST /rag/query` | user |
+| `POST /api/recommendations/rag/reindex` | `ADMIN` |
+
+Errors are RFC 7807 `application/problem+json` with `errorCode`, `requestId` and, for
+validation failures, `fieldErrors`.
 
 ---
 
-## 📦 Local Manual Development Setup
+## Local development
 
-If running microservices individually:
+```bash
+# Infrastructure
+docker compose up -d user-db activity-db ai-db rabbitmq
 
-1. **Start Eureka Discovery Server**:
-   ```bash
-   cd eureka && ./mvnw spring-boot:run
-   ```
-2. **Start Config Server**:
-   ```bash
-   cd configserver && ./mvnw spring-boot:run
-   ```
-3. **Start Core Microservices** (`userservice`, `activityservice`, `aiservice`, `gateway`):
-   ```bash
-   cd userservice && ./mvnw spring-boot:run
-   cd activityservice && ./mvnw spring-boot:run
-   cd aiservice && ./mvnw spring-boot:run
-   cd gateway && ./mvnw spring-boot:run
-   ```
-4. **Launch React Dashboard**:
-   ```bash
-   cd fitness-app-frontend
-   npm install
-   npm run dev
-   ```
+# Once, and after changing fitness-common: install it so single modules can find it
+./mvnw install -DskipTests
+
+# Platform services first: every service loads its configuration from the config server
+./mvnw -pl eureka spring-boot:run
+./mvnw -pl configserver spring-boot:run
+
+# Then, in any order
+./mvnw -pl userservice spring-boot:run
+./mvnw -pl activityservice spring-boot:run
+./mvnw -pl aiservice spring-boot:run
+./mvnw -pl gateway spring-boot:run
+
+# Dashboard
+cd fitness-app-frontend && npm install && npm run dev
+```
+
+Outside Docker the services use a development JWT secret from the config server; set
+`JWT_SECRET` to override it.
+
+### Tests
+
+```bash
+./mvnw verify               # everything; database tests need Docker and are skipped without it
+./mvnw verify -Pcoverage    # plus JaCoCo reports in */target/site/jacoco
+./mvnw -pl activityservice -am test
+```
+
+Requires JDK 21 or newer.
+
+---
+
+## Design decisions
+
+* **Shared-secret JWTs (HS256)** instead of an identity provider: one less system to run. The
+  trade-off is that every service holding the secret could mint tokens; RS256 (only the user
+  service holds the private key, others fetch the public key) is the upgrade path, and the
+  decoder bean in `fitness-common` is the one place to change.
+* **Transactional outbox** for activity events: the event row is written in the same
+  transaction as the activity, then relayed with publisher confirms. Delivery is at least once;
+  the AI consumer is idempotent on the activity id.
+* **Database per service**: PostgreSQL for users, MySQL for activities, PostgreSQL + pgvector
+  for the AI service. No service reads another's tables.
+* **Gateway MVC** rather than the reactive gateway, so the edge uses the same servlet filters,
+  security and error handling as the services.
 
 ---
 
 ## 👤 Developer & Contributor Profile
 
 * **Developer:** Pavan Sai Ambala ([@pavansaiambala7](https://github.com/pavansaiambala7))
-* **GitHub Profile:** [@pavansaiambala7](https://github.com/pavansaiambala7)  
-* **Repository:** [https://github.com/pavansaiambala7/fitness-app-microservices](https://github.com/pavansaiambala7/fitness-app-microservice)
-
-
+* **GitHub Profile:** [@pavansaiambala7](https://github.com/pavansaiambala7)
+* **Repository:** [https://github.com/pavansaiambala7/fitness-app-microservices](https://github.com/pavansaiambala7/fitness-app-microservices)

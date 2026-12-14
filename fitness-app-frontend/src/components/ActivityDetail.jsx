@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
-import { getActivityDetail } from '../services/api';
-import { Box, Card, CardContent, Divider, Typography, Chip, Button, Stack, Paper, CircularProgress, Grid } from '@mui/material';
+import { useParams, useNavigate } from 'react-router-dom';
+import { getActivity, getActivityRecommendation } from '../services/api';
+import { Box, Card, CardContent, Divider, Typography, Chip, Button, Stack, Paper, CircularProgress, Alert } from '@mui/material';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import FitnessCenterIcon from '@mui/icons-material/FitnessCenter';
@@ -17,32 +17,64 @@ import SpaIcon from '@mui/icons-material/Spa';
 const ActivityDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [activity, setActivity] = useState(null);
   const [recommendation, setRecommendation] = useState(null);
+  const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    const fetchActivityDetail = async () => {
+    let cancelled = false;
+    let pollTimer = null;
+
+    // The activity itself is authoritative for duration and calories. The old
+    // version read those off the recommendation and fell back to hardcoded
+    // numbers (35 mins / 380 kcal) whenever it was absent, so the page showed
+    // figures that belonged to no real session.
+    const loadActivity = async () => {
       try {
-        setLoading(true);
-        const response = await getActivityDetail(id);
-        setRecommendation(response.data);
+        setActivity(await getActivity(id));
       } catch (err) {
-        console.error(err);
-        setError("AI recommendation is currently being processed by the LangChain4j engine. Please refresh in a few seconds.");
-      } finally {
-        setLoading(false);
+        if (!cancelled) setError(err.userMessage);
       }
     };
 
-    fetchActivityDetail();
+    // Recommendations are generated off a queue. Each request is a long poll: the
+    // server answers as soon as the recommendation is stored, or with 202 after 20 s.
+    // Three rounds cover a minute without the browser hammering the API.
+    const loadRecommendation = async (attempt = 0) => {
+      try {
+        const result = await getActivityRecommendation(id);
+        if (cancelled) return;
+        if (result.pending) {
+          setPending(true);
+          if (attempt < 3) {
+            pollTimer = setTimeout(() => loadRecommendation(attempt + 1), 0);
+          }
+        } else {
+          setPending(false);
+          setRecommendation(result.data);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.userMessage);
+      }
+    };
+
+    Promise.all([loadActivity(), loadRecommendation()]).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+    };
   }, [id]);
 
   if (loading) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 8 }}>
         <CircularProgress color="secondary" size={48} />
-        <Typography sx={{ mt: 2, color: '#aaa' }}>Connecting to LangChain4j & Gemini Dual-Domain RAG AI Engine...</Typography>
+        <Typography sx={{ mt: 2, color: '#aaa' }}>Loading your session...</Typography>
       </Box>
     );
   }
@@ -64,32 +96,42 @@ const ActivityDetail = () => {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <FitnessCenterIcon sx={{ color: '#38bdf8', fontSize: 32 }} />
               <Typography variant="h4" sx={{ fontWeight: 700 }}>
-                {recommendation?.activityType || "Workout Session"}
+                {activity?.type ?? 'Session'}
               </Typography>
             </Box>
-            <Chip 
-              icon={<AutoAwesomeIcon sx={{ color: '#f59e0b !important' }} />} 
-              label="LangChain4j Dual RAG (Workouts + Diet)" 
-              sx={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid #f59e0b', fontWeight: 600 }}
-            />
+            {recommendation && (
+              <Stack direction="row" spacing={1}>
+                <Chip
+                  icon={<AutoAwesomeIcon sx={{ color: '#f59e0b !important' }} />}
+                  label={recommendation.generatedBy === 'GEMINI_RAG'
+                    ? 'Gemini + RAG'
+                    : 'Retrieval fallback (AI unavailable)'}
+                  sx={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid #f59e0b', fontWeight: 600 }}
+                />
+                {recommendation.ragGrounded === false && (
+                  <Chip label="no source matched"
+                    sx={{ background: 'rgba(148,163,184,0.15)', color: '#cbd5e1', fontWeight: 600 }} />
+                )}
+              </Stack>
+            )}
           </Stack>
 
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ mt: 2 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <TimerIcon sx={{ color: '#94a3b8' }} />
               <Typography variant="body1">
-                <strong>Duration:</strong> {recommendation?.duration || 35} mins
+                <strong>Duration:</strong> {activity?.duration ?? '-'} mins
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <LocalFireDepartmentIcon sx={{ color: '#f87171' }} />
               <Typography variant="body1">
-                <strong>Calories Burned:</strong> {recommendation?.caloriesBurned || 380} kcal
+                <strong>Calories:</strong> {activity?.caloriesBurned ?? '-'} kcal{activity?.caloriesEstimated ? ' (estimated)' : ''}
               </Typography>
             </Box>
-            {recommendation?.createdAt && (
+            {activity?.startTime && (
               <Typography variant="body2" sx={{ color: '#94a3b8', alignSelf: 'center' }}>
-                Logged: {new Date(recommendation.createdAt).toLocaleString()}
+                {new Date(activity.startTime).toLocaleString()}
               </Typography>
             )}
           </Stack>
@@ -110,7 +152,7 @@ const ActivityDetail = () => {
               </Box>
 
               <Paper sx={{ p: 2.5, mb: 3, background: 'rgba(15, 23, 42, 0.6)', color: '#e2e8f0', borderRadius: 2, borderLeft: '4px solid #a855f7' }}>
-                <Typography paragraph sx={{ whitespace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
+                <Typography paragraph sx={{ whiteSpace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
                   {recommendation.recommendation || "No analysis generated yet."}
                 </Typography>
               </Paper>
@@ -188,7 +230,7 @@ const ActivityDetail = () => {
                   <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#6ee7b7', mb: 1 }}>
                     Post-Workout Anabolic Fueling & Glycogen Restoration
                   </Typography>
-                  <Typography paragraph sx={{ whitespace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
+                  <Typography paragraph sx={{ whiteSpace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
                     {recommendation.dietGuidance}
                   </Typography>
                 </Paper>
@@ -203,7 +245,7 @@ const ActivityDetail = () => {
                       Hydration & Electrolyte Replenishment
                     </Typography>
                   </Box>
-                  <Typography paragraph sx={{ whitespace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
+                  <Typography paragraph sx={{ whiteSpace: 'pre-line', mb: 0, lineHeight: 1.7 }}>
                     {recommendation.hydrationPlan}
                   </Typography>
                 </Paper>
@@ -232,7 +274,19 @@ const ActivityDetail = () => {
         </Stack>
       ) : (
         <Card sx={{ p: 3, background: '#1e293b', color: '#f8fafc' }}>
-          <Typography>{error || "No recommendation available for this activity."}</Typography>
+          {error ? (
+            <Alert severity="error">{error}</Alert>
+          ) : pending ? (
+            <Stack direction="row" spacing={2} alignItems="center">
+              <CircularProgress size={22} />
+              <Typography>
+                Your AI coaching breakdown is still being generated. This page will update
+                on its own.
+              </Typography>
+            </Stack>
+          ) : (
+            <Typography>No recommendation is available for this session.</Typography>
+          )}
         </Card>
       )}
     </Box>

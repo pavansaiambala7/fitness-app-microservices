@@ -1,0 +1,37 @@
+# Shadows src/main/resources/application.yml: no config server, no Eureka in tests.
+spring:
+  application:
+    name: ai-service
+  cloud:
+    config:
+      enabled: false
+    discovery:
+      enabled: false
+  main:
+    banner-mode: "off"
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        generate_statistics: true
+  rabbitmq:
+    listener:
+      simple:
+        # No broker in tests: do not start listener containers.
+        auto-startup: false
+
+fitness:
+  security:
+    jwt:
+      # Test-only key; production keys come from the JWT_SECRET environment variable.
+      secret: dGVzdC1vbmx5LXNlY3JldC1uZXZlci11c2Utb3V0c2lkZS10ZXN0cy0wMTIzNDU2Nzg5
+
+eureka:
+  client:
+    enabled: false
+
+logging:
+  level:
+    root: WARN

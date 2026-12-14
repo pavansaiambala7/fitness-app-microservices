@@ -2,38 +2,49 @@ server:
   port: 8082
 
 spring:
-  application:
-    name: activity-service
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/fitness_activity_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${SPRING_DATASOURCE_USERNAME:root}
     password: ${SPRING_DATASOURCE_PASSWORD:admin@123}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # One stats request fans out to four parallel queries; leave room for that.
+      maximum-pool-size: 20
   jpa:
     hibernate:
-      ddl-auto: update
-    database-platform: org.hibernate.dialect.MySQLDialect
-    show-sql: true
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    mapper:
+      # "running" and "RUNNING" both bind in JSON bodies (query params: see WebConfig).
+      accept-case-insensitive-enums: true
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 2MB
+  mvc:
+    async:
+      # Upper bound for a streamed CSV export.
+      request-timeout: 60s
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    # The outbox relay marks an event SENT only after the broker confirms it.
+    publisher-confirm-type: simple
 
-eureka:
-  client:
-    serviceUrl:
-      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
-  instance:
-    prefer-ip-address: true
-
-rabbitmq:
-  exchange:
-    name: fitness.exchange
-  queue:
-    name: activity.queue
-  routing:
-    key: activity.tracking
+fitness:
+  outbox:
+    poll-interval: PT2S
+    batch-size: 50
+    max-attempts: 10

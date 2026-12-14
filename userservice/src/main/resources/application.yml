@@ -2,4 +2,15 @@ spring:
   application:
     name: user-service
   config:
-    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+    # Not optional: if the config server is unreachable the service must fail fast
+    # rather than boot on defaults with the wrong port and no service registry.
+    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      # Survives a config server that is still starting, which is the common case
+      # under docker-compose.
+      retry:
+        initial-interval: 2000
+        max-attempts: 10
+        max-interval: 10000
+      fail-fast: true
