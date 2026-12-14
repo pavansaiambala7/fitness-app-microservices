@@ -1,0 +1,4 @@
+com.fitness.common.autoconfigure.CommonWebAutoConfiguration
+com.fitness.common.autoconfigure.ResourceServerSecurityAutoConfiguration
+com.fitness.common.autoconfigure.ServiceClientAutoConfiguration
+com.fitness.common.messaging.MessagingAutoConfiguration

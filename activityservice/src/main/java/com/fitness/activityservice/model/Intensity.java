@@ -1,9 +1,6 @@
 package com.fitness.activityservice.model;
 
-/**
- * Scales the activity's base MET. Derived from heart-rate data when the client
- * supplies it, otherwise from session duration.
- */
+/** Scales the activity's base MET. */
 public enum Intensity {
     LOW(0.75),
     MODERATE(1.0),
@@ -15,7 +12,7 @@ public enum Intensity {
         this.metMultiplier = metMultiplier;
     }
 
-    public double getMetMultiplier() {
+    public double metMultiplier() {
         return metMultiplier;
     }
 }

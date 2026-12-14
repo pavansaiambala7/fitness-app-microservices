@@ -39,16 +39,17 @@ const ActivityDetail = () => {
       }
     };
 
-    // Recommendations are generated off a queue, so a 202 here means "not yet"
-    // rather than "failed" - keep polling a bounded number of times.
+    // Recommendations are generated off a queue. Each request is a long poll: the
+    // server answers as soon as the recommendation is stored, or with 202 after 20 s.
+    // Three rounds cover a minute without the browser hammering the API.
     const loadRecommendation = async (attempt = 0) => {
       try {
         const result = await getActivityRecommendation(id);
         if (cancelled) return;
         if (result.pending) {
           setPending(true);
-          if (attempt < 10) {
-            pollTimer = setTimeout(() => loadRecommendation(attempt + 1), 3000);
+          if (attempt < 3) {
+            pollTimer = setTimeout(() => loadRecommendation(attempt + 1), 0);
           }
         } else {
           setPending(false);

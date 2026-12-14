@@ -2,36 +2,36 @@ server:
   port: 8081
 
 spring:
-  application:
-    name: user-service
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/fitness_user_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:admin@123}
-    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
   jpa:
+    # The schema belongs to Flyway (db/migration). Hibernate only checks that the
+    # entities match it and refuses to start if they do not.
     hibernate:
-      ddl-auto: ${JPA_DDL_AUTO:update}
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
-    show-sql: ${JPA_SHOW_SQL:false}
+      ddl-auto: validate
     open-in-view: false
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        jdbc:
+          # Groups INSERTs/UPDATEs into JDBC batches. Requires sequence (not IDENTITY) ids.
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
 
-eureka:
-  client:
-    serviceUrl:
-      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
-  instance:
-    prefer-ip-address: true
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
-  endpoint:
-    health:
-      probes:
-        enabled: true
+fitness:
+  security:
+    # Registration and login are reachable without a token.
+    public-paths:
+      - /api/auth/**
+  bootstrap:
+    # Optional first administrator, created at startup when both are set.
+    admin-email: ${FITNESS_ADMIN_EMAIL:}
+    admin-password: ${FITNESS_ADMIN_PASSWORD:}

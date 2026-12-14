@@ -1,0 +1,13 @@
+spring:
+  main:
+    banner-mode: "off"
+fitness:
+  security:
+    jwt:
+      # Test-only key; production keys come from the JWT_SECRET environment variable.
+      secret: dGVzdC1vbmx5LXNlY3JldC1uZXZlci11c2Utb3V0c2lkZS10ZXN0cy0wMTIzNDU2Nzg5
+    public-paths:
+      - /api/probe/public
+logging:
+  level:
+    root: WARN

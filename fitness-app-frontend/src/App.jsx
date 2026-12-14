@@ -1,48 +1,58 @@
-import { Box, Button, Typography, Container, AppBar, Toolbar, CircularProgress, Alert } from '@mui/material';
-import { useContext, useEffect } from 'react';
-import { AuthContext } from 'react-oauth2-code-pkce';
-import { useDispatch } from 'react-redux';
-import { BrowserRouter as Router, Navigate, Route, Routes } from 'react-router-dom';
-import { setCredentials, logout } from './store/authSlice';
+import { AppBar, Alert, Box, Button, Container, Toolbar, Typography } from '@mui/material';
+import { useDispatch, useSelector } from 'react-redux';
+import { BrowserRouter as Router, Link as RouterLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { logout, selectIsAuthenticated, selectUser } from './store/authSlice';
 import Dashboard from './components/Dashboard';
 import ActivityDetail from './components/ActivityDetail';
 import Profile from './components/Profile';
+import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import ProfileSetupPage from './pages/ProfileSetupPage';
 
-function App() {
-  const { token, tokenData, logIn, logOut, error: authError } = useContext(AuthContext) ?? {};
+/** Routes for signed-in users only; anyone else is sent to the login page. */
+const RequireAuth = () => {
+  const authenticated = useSelector(selectIsAuthenticated);
+  return authenticated ? <Outlet /> : <Navigate to="/login" replace />;
+};
+
+/** Login and register make no sense once signed in. */
+const GuestOnly = () => {
+  const authenticated = useSelector(selectIsAuthenticated);
+  return authenticated ? <Navigate to="/" replace /> : <Outlet />;
+};
+
+const Shell = () => {
+  const user = useSelector(selectUser);
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    if (token && tokenData) {
-      // The Keycloak `sub` claim inside tokenData becomes the user id. The old code
-      // then overwrote it with a hardcoded 'user-101', so every signed-in user shared
-      // one account's activities and stats.
-      dispatch(setCredentials({ token, user: tokenData }));
-    } else {
-      dispatch(logout());
-    }
-  }, [token, tokenData, dispatch]);
+  const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.email || 'Athlete';
 
-  // No fake "demo-token" fallback: the gateway validates every bearer token against
-  // Keycloak, so a placeholder only produced 401s that the UI then hid.
-  if (!token) {
-    return (
-      <Box
+  const signOut = () => {
+    // The token is stateless: signing out means forgetting it. It stays valid until it
+    // expires, which is why its lifetime is bounded (24 h by default).
+    dispatch(logout());
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <Box sx={{ minHeight: '100vh', background: '#0a0e1a', color: '#fff' }}>
+      <AppBar
+        position="static"
         sx={{
-          minHeight: '100vh',
-          background: '#0a0e1a',
-          color: '#fff',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          background: 'rgba(15, 23, 42, 0.8)',
+          backdropFilter: 'blur(10px)',
+          borderBottom: '1px solid rgba(255,255,255,0.08)',
         }}
       >
-        <Box sx={{ textAlign: 'center', maxWidth: 420, px: 3 }}>
+        <Toolbar sx={{ justifyContent: 'space-between' }}>
           <Typography
-            variant="h4"
+            variant="h6"
+            component={RouterLink}
+            to="/"
             sx={{
               fontWeight: 800,
-              mb: 1,
+              textDecoration: 'none',
               background: 'linear-gradient(45deg, #FF6B6B, #FF8E53)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
@@ -50,98 +60,56 @@ function App() {
           >
             FITNESS PLATFORM
           </Typography>
-          <Typography variant="body2" sx={{ color: '#94a3b8', mb: 3 }}>
-            Sign in to track sessions and get AI coaching grounded in sports-science sources.
-          </Typography>
-          {authError && (
-            <Alert severity="error" sx={{ mb: 2, textAlign: 'left' }}>
-              {String(authError)}
-            </Alert>
-          )}
-          <Button
-            variant="contained"
-            size="large"
-            onClick={() => logIn?.()}
-            sx={{
-              borderRadius: '14px',
-              px: 4,
-              py: 1.4,
-              fontWeight: 700,
-              background: 'linear-gradient(45deg, #2196F3, #21CBF3)',
-            }}
+          <Box display="flex" alignItems="center" gap={2}>
+            <Button component={RouterLink} to="/profile" color="inherit" size="small" sx={{ textTransform: 'none' }}>
+              <strong style={{ color: '#e2e8f0' }}>{displayName}</strong>
+            </Button>
+            <Button variant="outlined" color="inherit" size="small" onClick={signOut} sx={{ borderRadius: '12px' }}>
+              Sign out
+            </Button>
+          </Box>
+        </Toolbar>
+      </AppBar>
+
+      <Container maxWidth="xl" sx={{ pt: 3, pb: 6 }}>
+        {user && !user.profileComplete && (
+          <Alert
+            severity="info"
+            sx={{ mb: 3 }}
+            action={
+              <Button component={RouterLink} to="/profile-setup" color="inherit" size="small">
+                Complete profile
+              </Button>
+            }
           >
-            Sign in with Keycloak
-          </Button>
-        </Box>
-      </Box>
-    );
-  }
+            Add your date of birth, sex, weight and height for personal calorie and macro targets.
+          </Alert>
+        )}
+        <Outlet />
+      </Container>
+    </Box>
+  );
+};
 
-  if (!tokenData) {
-    return (
-      <Box sx={{ minHeight: '100vh', background: '#0a0e1a', display: 'grid', placeItems: 'center' }}>
-        <CircularProgress />
-      </Box>
-    );
-  }
-
-  const displayName =
-    [tokenData.given_name, tokenData.family_name].filter(Boolean).join(' ') ||
-    tokenData.preferred_username ||
-    tokenData.email ||
-    'Athlete';
-
+function App() {
   return (
     <Router>
-      <Box sx={{ minHeight: '100vh', background: '#0a0e1a', color: '#fff' }}>
-        <AppBar
-          position="static"
-          sx={{
-            background: 'rgba(15, 23, 42, 0.8)',
-            backdropFilter: 'blur(10px)',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <Toolbar sx={{ justifyContent: 'space-between' }}>
-            <Typography
-              variant="h6"
-              sx={{
-                fontWeight: 800,
-                background: 'linear-gradient(45deg, #FF6B6B, #FF8E53)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-              }}
-            >
-              FITNESS PLATFORM
-            </Typography>
-
-            <Box display="flex" alignItems="center" gap={2}>
-              <Typography variant="body2" sx={{ color: '#94a3b8' }}>
-                <strong style={{ color: '#e2e8f0' }}>{displayName}</strong>
-              </Typography>
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="small"
-                onClick={() => logOut?.()}
-                sx={{ borderRadius: '12px' }}
-              >
-                Sign out
-              </Button>
-            </Box>
-          </Toolbar>
-        </AppBar>
-
-        <Container maxWidth="xl" sx={{ pt: 3, pb: 6 }}>
-          <Routes>
+      <Routes>
+        <Route element={<GuestOnly />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+        </Route>
+        <Route element={<RequireAuth />}>
+          <Route element={<Shell />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/activities" element={<Dashboard />} />
             <Route path="/activities/:id" element={<ActivityDetail />} />
             <Route path="/profile" element={<Profile />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Container>
-      </Box>
+            <Route path="/profile-setup" element={<ProfileSetupPage />} />
+          </Route>
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </Router>
   );
 }

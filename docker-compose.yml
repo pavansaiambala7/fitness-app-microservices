@@ -1,84 +1,77 @@
-# Every service below is reachable from the others by its compose service name.
-# The original file pointed containers at `localhost`, which inside a container is
-# the container itself - nothing could reach the config server, Eureka or any
-# database. All of those hostnames are now injected as environment variables.
+# The whole platform: 6 Java services, 3 databases, RabbitMQ and the dashboard.
+#
+#   cp .env.example .env      # then set JWT_SECRET and the passwords
+#   docker compose up --build
+#
+# Containers reach each other by service name (user-db, rabbitmq, ...), never "localhost",
+# which inside a container means the container itself. Secrets come from .env and are
+# required: Compose refuses to start with a clear message if one is missing, rather than
+# silently using a password committed to Git.
 
 name: fitness-platform
 
+x-java-service: &java-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  environment: &java-env
+    CONFIG_SERVER_URL: http://config-server:8888
+    EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -base64 48)}
+
 services:
-  # ---------------------------------------------------------------- datastores
-  postgres-user-db:
+  # ------------------------------------------------------------------ datastores
+  user-db:
     image: postgres:16-alpine
-    container_name: postgres-user-db
     environment:
       POSTGRES_DB: fitness_user_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${USER_DB_PASSWORD:-admin@123}
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD:?Set USER_DB_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
-      - postgres-user-data:/var/lib/postgresql/data
+      - user-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d fitness_user_db"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  mysql-activity-db:
+  activity-db:
     image: mysql:8.0
-    container_name: mysql-activity-db
     environment:
       MYSQL_DATABASE: fitness_activity_db
-      MYSQL_ROOT_PASSWORD: ${ACTIVITY_DB_PASSWORD:-admin@123}
+      MYSQL_ROOT_PASSWORD: ${ACTIVITY_DB_PASSWORD:?Set ACTIVITY_DB_PASSWORD in .env}
     ports:
       - "3306:3306"
     volumes:
-      - mysql-activity-data:/var/lib/mysql
+      - activity-db-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${ACTIVITY_DB_PASSWORD:-admin@123}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 10s
       timeout: 5s
       retries: 15
 
-  # Recommendation documents. The AI service has always used a MongoRepository;
-  # there was simply no Mongo anywhere, so every save failed silently against the
-  # default localhost:27017.
-  mongo-ai-db:
-    image: mongo:7
-    container_name: mongo-ai-db
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo-ai-data:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  # Vector store for the RAG knowledge base. Mapped to host 5433 so it does not
-  # collide with the user-service Postgres on 5432; inside the network it is
-  # reached as pgvector-ai-db:5432.
-  pgvector-ai-db:
+  # Recommendations (JPA) and, when enabled, the pgvector knowledge-base index.
+  ai-db:
     image: pgvector/pgvector:pg16
-    container_name: pgvector-ai-db
     environment:
-      POSTGRES_DB: fitness_vector_db
+      POSTGRES_DB: fitness_ai_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD:?Set AI_DB_PASSWORD in .env}
     ports:
       - "5433:5432"
     volumes:
-      - pgvector-data:/var/lib/postgresql/data
+      - ai-db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d fitness_vector_db"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fitness_ai_db"]
       interval: 10s
       timeout: 5s
       retries: 10
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
-    container_name: fitness-rabbitmq
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -88,104 +81,100 @@ services:
       timeout: 5s
       retries: 10
 
-  # ------------------------------------------------------------------- identity
-  # The gateway is an OAuth2 resource server and the frontend authenticates with
-  # PKCE, so an identity provider is not optional. Import the realm from ./keycloak
-  # so the client and roles exist on first boot.
-  keycloak:
-    image: quay.io/keycloak/keycloak:26.0
-    container_name: fitness-keycloak
-    command: ["start-dev", "--import-realm", "--http-port=8181"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HEALTH_ENABLED: "true"
-    ports:
-      - "8181:8181"
-    volumes:
-      - ./keycloak:/opt/keycloak/data/import:ro
-    healthcheck:
-      # The 26.x image has no curl or wget; this opens a TCP socket from the JVM.
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8181 && echo -e 'GET /health/ready HTTP/1.1\\nHost: localhost\\nConnection: close\\n\\n' >&3 && cat <&3 | grep -q 'UP'"]
-      interval: 15s
-      timeout: 10s
-      retries: 20
-      start_period: 45s
-
-  # ------------------------------------------------------- platform services
+  # ------------------------------------------------------------- platform services
   eureka-server:
-    build: ./eureka
-    container_name: eureka-server
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: eureka
+    environment: {}
     ports:
       - "8761:8761"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://localhost:8761/actuator/health 2>/dev/null | grep -q UP || wget -q -O /dev/null http://localhost:8761/"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8761/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 15
 
   config-server:
-    build: ./configserver
-    container_name: config-server
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: configserver
+    environment: {}
     ports:
       - "8888:8888"
     depends_on:
       eureka-server:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8888/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8888/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 15
 
   api-gateway:
-    build: ./gateway
-    container_name: api-gateway
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: gateway
+    environment:
+      <<: *java-env
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
     ports:
       - "8080:8080"
-    environment:
-      CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
-      # Must be the issuer the browser also uses, or the `iss` claim will not match.
-      KEYCLOAK_ISSUER_URI: http://keycloak:8181/realms/fitness-oauth2
-      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
     depends_on:
       config-server:
         condition: service_healthy
-      keycloak:
-        condition: service_healthy
 
+  # ------------------------------------------------------------- business services
+  # Their ports are published for debugging. That is safe now: every service validates the
+  # JWT itself, so a request that bypasses the gateway still needs a valid token.
   user-service:
-    build: ./userservice
-    container_name: user-service
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: userservice
+    environment:
+      <<: *java-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://user-db:5432/fitness_user_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${USER_DB_PASSWORD}
+      FITNESS_ADMIN_EMAIL: ${FITNESS_ADMIN_EMAIL:-}
+      FITNESS_ADMIN_PASSWORD: ${FITNESS_ADMIN_PASSWORD:-}
     ports:
       - "8081:8081"
-    environment:
-      CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-user-db:5432/fitness_user_db
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${USER_DB_PASSWORD:-admin@123}
     depends_on:
-      postgres-user-db:
+      user-db:
         condition: service_healthy
       config-server:
         condition: service_healthy
 
   activity-service:
-    build: ./activityservice
-    container_name: activity-service
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: activityservice
+    environment:
+      <<: *java-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://activity-db:3306/fitness_activity_db?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${ACTIVITY_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
     ports:
       - "8082:8082"
-    environment:
-      CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-activity-db:3306/fitness_activity_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: ${ACTIVITY_DB_PASSWORD:-admin@123}
-      RABBITMQ_HOST: rabbitmq
     depends_on:
-      mysql-activity-db:
+      activity-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -193,48 +182,47 @@ services:
         condition: service_healthy
 
   ai-service:
-    build: ./aiservice
-    container_name: ai-service
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: aiservice
+    environment:
+      <<: *java-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ai-db:5432/fitness_ai_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${AI_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      RAG_VECTOR_STORE: ${RAG_VECTOR_STORE:-in-memory}
+      PGVECTOR_HOST: ai-db
+      PGVECTOR_PORT: "5432"
+      PGVECTOR_DB: fitness_ai_db
+      PGVECTOR_PASSWORD: ${AI_DB_PASSWORD}
     ports:
       - "8083:8083"
-    environment:
-      CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
-      MONGO_URI: mongodb://mongo-ai-db:27017/fitness_ai_db
-      RABBITMQ_HOST: rabbitmq
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-demo-api-key}
-      # Switch to pgvector to persist the index across restarts.
-      RAG_VECTOR_STORE: ${RAG_VECTOR_STORE:-in-memory}
-      PGVECTOR_HOST: pgvector-ai-db
-      PGVECTOR_PORT: "5432"
-      PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD:-postgres}
     depends_on:
-      mongo-ai-db:
-        condition: service_healthy
-      pgvector-ai-db:
+      ai-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
       config-server:
         condition: service_healthy
 
-  # Served by nginx on port 80 inside the container. Published on 5173 so the
-  # Keycloak redirect URI and the CORS allow-list stay correct either way.
+  # ------------------------------------------------------------------- dashboard
+  # Static build served by nginx on port 80, published on 5173.
   fitness-frontend:
     build:
       context: ./fitness-app-frontend
       args:
         VITE_API_BASE_URL: http://localhost:8080/api
-        VITE_KEYCLOAK_URL: http://localhost:8181
-        VITE_REDIRECT_URI: http://localhost:5173
-    container_name: fitness-frontend
     ports:
       - "5173:80"
     depends_on:
       - api-gateway
 
 volumes:
-  postgres-user-data:
-  mysql-activity-data:
-  mongo-ai-data:
-  pgvector-data:
+  user-db-data:
+  activity-db-data:
+  ai-db-data:

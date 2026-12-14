@@ -1,116 +1,171 @@
 package com.fitness.userservice.service;
 
-import com.fitness.userservice.dto.RegisterRequest;
-import com.fitness.userservice.dto.UserProfileRequest;
-import com.fitness.userservice.dto.UserResponse;
-import com.fitness.userservice.exception.ResourceNotFoundException;
+import com.fitness.common.error.ResourceNotFoundException;
+import com.fitness.common.logging.LogExecutionTime;
+import com.fitness.common.web.ETags;
+import com.fitness.common.web.PageResponse;
+import com.fitness.userservice.audit.AuditEntryRepository;
+import com.fitness.userservice.audit.Auditable;
+import com.fitness.userservice.dto.MeasurementRequest;
+import com.fitness.userservice.dto.Responses.AuditEntryResponse;
+import com.fitness.userservice.dto.Responses.MeasurementResponse;
+import com.fitness.userservice.dto.Responses.UserResponse;
+import com.fitness.userservice.dto.Responses.UserSummary;
+import com.fitness.userservice.dto.UpdateProfileRequest;
+import com.fitness.userservice.dto.UserSearchCriteria;
+import com.fitness.userservice.model.BodyMeasurement;
 import com.fitness.userservice.model.User;
+import com.fitness.userservice.repository.BodyMeasurementRepository;
+import com.fitness.userservice.repository.UserMeasurementCount;
 import com.fitness.userservice.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import com.fitness.userservice.repository.UserSpecifications;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+
+/**
+ * Profile and body-measurement use cases.
+ *
+ * <h2>Transactions</h2>
+ * Read methods are {@code readOnly = true}: Hibernate then skips dirty checking at flush
+ * (it does not snapshot loaded entities), and the JDBC driver may route to a replica.
+ * Write methods use the default {@code REQUIRED} propagation and roll back on any
+ * unchecked exception. Every method maps entities to records <em>before</em> returning,
+ * while the persistence context is still open, because {@code open-in-view} is disabled.
+ */
 @Service
-@RequiredArgsConstructor
-@Slf4j
+@LogExecutionTime
 public class UserService {
 
-    private final UserRepository repository;
-    private final NutritionCalculator nutritionCalculator;
-    private final PasswordEncoder passwordEncoder;
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt");
+
+    private final UserRepository users;
+    private final BodyMeasurementRepository measurements;
+    private final AuditEntryRepository auditEntries;
+    private final UserMapper mapper;
+    private final Clock clock;
+
+    public UserService(UserRepository users, BodyMeasurementRepository measurements,
+                       AuditEntryRepository auditEntries, UserMapper mapper, Clock clock) {
+        this.users = users;
+        this.measurements = measurements;
+        this.auditEntries = auditEntries;
+        this.mapper = mapper;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse getProfile(String userId) {
+        return mapper.toResponse(find(userId));
+    }
 
     /**
-     * Idempotent provisioning. The gateway calls this on first sight of a Keycloak
-     * subject, so a repeat call for the same email must return the existing user
-     * rather than fail — but it also back-fills the keycloakId if the account was
-     * created locally first.
+     * Partial update guarded by optimistic locking at two levels:
+     * <ol>
+     *   <li>{@code If-Match} against the client's copy - catches an edit made from a stale
+     *       form, however long ago it was loaded (412);</li>
+     *   <li>{@code @Version} at flush - catches two transactions overlapping right now (409).</li>
+     * </ol>
      */
+    @Auditable("PROFILE_UPDATED")
     @Transactional
-    public UserResponse register(RegisterRequest request) {
-        User existing = repository.findByEmail(request.getEmail()).orElse(null);
+    public UserResponse updateProfile(String userId, UpdateProfileRequest request, String ifMatch) {
+        User user = find(userId);
+        ETags.checkIfMatch(ifMatch, user.getVersion(), "User " + userId);
 
-        if (existing != null) {
-            if (existing.getKeycloakId() == null && request.getKeycloakId() != null) {
-                existing.setKeycloakId(request.getKeycloakId());
-                existing = repository.save(existing);
-                log.info("Linked existing account {} to Keycloak subject {}", existing.getId(), request.getKeycloakId());
-            }
-            return toResponse(existing);
+        applyIfPresent(request.firstName(), user::setFirstName);
+        applyIfPresent(request.lastName(), user::setLastName);
+        applyIfPresent(request.dateOfBirth(), user::setDateOfBirth);
+        applyIfPresent(request.gender(), user::setGender);
+        applyIfPresent(request.heightCm(), user::setHeightCm);
+        applyIfPresent(request.activityLevel(), user::setActivityLevel);
+        applyIfPresent(request.fitnessGoal(), user::setFitnessGoal);
+        applyIfPresent(request.dailyCalorieGoal(), user::setDailyCalorieGoal);
+        applyIfPresent(request.dailyStepGoal(), user::setDailyStepGoal);
+
+        if (request.weightKg() != null && !request.weightKg().equals(user.getWeightKg())) {
+            // A weight edited on the profile is also a weigh-in, so the history stays complete.
+            measurements.save(new BodyMeasurement(user, request.weightKg(), null, null, Instant.now(clock),
+                    "Updated from profile"));
+            user.updateCurrentWeight(request.weightKg());
         }
 
-        User user = User.builder()
-                .email(request.getEmail())
-                .keycloakId(request.getKeycloakId())
-                // Keycloak-provisioned users have no local credential to store.
-                .password(request.getPassword() != null ? passwordEncoder.encode(request.getPassword()) : null)
-                .firstName(request.getFirstName())
-                .lastName(request.getLastName())
-                .build();
-
-        User saved = repository.save(user);
-        log.info("Registered new user {}", saved.getId());
-        return toResponse(saved);
+        // saveAndFlush, not save: the UPDATE must run now so the incremented @Version is in
+        // the entity - and therefore in the ETag of this response.
+        return mapper.toResponse(users.saveAndFlush(user));
     }
 
-    @Transactional(readOnly = true)
-    public UserResponse getUserProfile(String userId) {
-        return toResponse(findByAnyId(userId));
-    }
-
+    @Auditable("MEASUREMENT_ADDED")
     @Transactional
-    public UserResponse updateProfile(String userId, UserProfileRequest request) {
-        User user = findByAnyId(userId);
+    public MeasurementResponse addMeasurement(String userId, MeasurementRequest request) {
+        User user = find(userId);
+        Instant measuredAt = request.measuredAt() != null ? request.measuredAt() : Instant.now(clock);
 
-        if (request.getFirstName() != null) user.setFirstName(request.getFirstName());
-        if (request.getLastName() != null) user.setLastName(request.getLastName());
-        if (request.getDateOfBirth() != null) user.setDateOfBirth(request.getDateOfBirth());
-        if (request.getGender() != null) user.setGender(request.getGender());
-        if (request.getWeightKg() != null) user.setWeightKg(request.getWeightKg());
-        if (request.getHeightCm() != null) user.setHeightCm(request.getHeightCm());
-        if (request.getActivityLevel() != null) user.setActivityLevel(request.getActivityLevel());
-        if (request.getFitnessGoal() != null) user.setFitnessGoal(request.getFitnessGoal());
-        if (request.getDailyCalorieGoal() != null) user.setDailyCalorieGoal(request.getDailyCalorieGoal());
-        if (request.getDailyStepGoal() != null) user.setDailyStepGoal(request.getDailyStepGoal());
+        // Back-filled history must not overwrite the current weight with an older reading.
+        boolean newest = measurements.findFirstByUser_IdOrderByMeasuredAtDesc(userId)
+                .map(latest -> !measuredAt.isBefore(latest.getMeasuredAt()))
+                .orElse(true);
 
-        return toResponse(repository.save(user));
+        BodyMeasurement saved = measurements.save(new BodyMeasurement(user, request.weightKg(),
+                request.bodyFatPercent(), request.waistCm(), measuredAt, request.notes()));
+        if (newest) {
+            // No save() call needed: the user is managed, so Hibernate's dirty checking
+            // detects the change and issues the UPDATE when the transaction commits.
+            user.updateCurrentWeight(request.weightKg());
+        }
+        return mapper.toResponse(saved);
     }
 
     @Transactional(readOnly = true)
-    public boolean existsByUserId(String userId) {
-        return repository.existsByKeycloakId(userId) || repository.existsById(userId);
+    public PageResponse<MeasurementResponse> getMeasurements(String userId, int page, int size) {
+        if (!users.existsById(userId)) {
+            throw new ResourceNotFoundException("User", userId);
+        }
+        Page<BodyMeasurement> result = measurements.findByUser_IdOrderByMeasuredAtDesc(userId, PageRequest.of(page, size));
+        return PageResponse.from(result).map(mapper::toResponse);
     }
 
     /**
-     * Callers upstream of this service identify users by their Keycloak subject,
-     * while rows are keyed by an internal UUID. Accept either so a caller never
-     * has to know which one it holds.
+     * Admin search: one query for the page of users, one grouped query for all their
+     * measurement counts, and the count query Spring Data runs for the total. Three
+     * statements regardless of page size.
      */
-    private User findByAnyId(String userId) {
-        return repository.findByKeycloakId(userId)
-                .or(() -> repository.findById(userId))
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
+    @Transactional(readOnly = true)
+    public PageResponse<UserSummary> search(UserSearchCriteria criteria, int page, int size) {
+        Page<User> result = users.findAll(UserSpecifications.matching(criteria), PageRequest.of(page, size, NEWEST_FIRST));
+        List<String> ids = result.getContent().stream().map(User::getId).toList();
+
+        Map<String, Long> counts = ids.isEmpty()
+                ? Map.of()
+                : measurements.countByUserIds(ids).stream()
+                        .collect(Collectors.toMap(UserMeasurementCount::userId, UserMeasurementCount::count));
+
+        return PageResponse.from(result).map(user -> mapper.toSummary(user, counts.getOrDefault(user.getId(), 0L)));
     }
 
-    private UserResponse toResponse(User user) {
-        return UserResponse.builder()
-                .id(user.getId())
-                .keycloakId(user.getKeycloakId())
-                .email(user.getEmail())
-                .firstName(user.getFirstName())
-                .lastName(user.getLastName())
-                .dateOfBirth(user.getDateOfBirth())
-                .age(nutritionCalculator.calculateAge(user.getDateOfBirth()))
-                .gender(user.getGender())
-                .weightKg(user.getWeightKg())
-                .heightCm(user.getHeightCm())
-                .activityLevel(user.getActivityLevel())
-                .fitnessGoal(user.getFitnessGoal())
-                .dailyStepGoal(user.getDailyStepGoal())
-                .nutritionTargets(nutritionCalculator.calculate(user))
-                .createdAt(user.getCreatedAt())
-                .updatedAt(user.getUpdatedAt())
-                .build();
+    @Transactional(readOnly = true)
+    public PageResponse<AuditEntryResponse> auditTrail(String userId, int page, int size) {
+        return PageResponse.from(auditEntries.findByUserIdOrderByOccurredAtDesc(userId, PageRequest.of(page, size)))
+                .map(mapper::toResponse);
+    }
+
+    private User find(String userId) {
+        return users.findById(userId).orElseThrow(() -> new ResourceNotFoundException("User", userId));
+    }
+
+    /** A generic helper: works for any field type, thanks to the type parameter. */
+    private static <T> void applyIfPresent(T value, Consumer<T> setter) {
+        if (value != null) {
+            setter.accept(value);
+        }
     }
 }

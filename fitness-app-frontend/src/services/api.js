@@ -1,29 +1,23 @@
 import axios from 'axios';
+import { store } from '../store/store';
+import { logout } from '../store/authSlice';
 
 const API_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 
 /**
  * Two clients, because a stats poll and an AI generation call have nothing in
- * common latency-wise. The old single client used a 3.5s timeout for everything,
- * so every recommendation request timed out and silently fell back to canned
- * text - which is why the "AI" output in the UI was always the same paragraph.
+ * common latency-wise.
  */
 const createClient = (timeout) => {
   const client = axios.create({ baseURL: API_URL, timeout });
 
   client.interceptors.request.use((config) => {
-    let token = null;
-    try {
-      token = localStorage.getItem('token');
-    } catch {
-      /* storage unavailable */
-    }
+    // The token issued by POST /auth/login. No user id is ever sent: every service
+    // reads it from the verified token's subject.
+    const token = store.getState().auth.token;
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    // X-User-ID is deliberately NOT sent. The gateway derives it from the verified
-    // JWT and overwrites anything inbound; sending it here would be ignored at best
-    // and is an impersonation attempt at worst.
     return config;
   });
 
@@ -31,15 +25,14 @@ const createClient = (timeout) => {
     (response) => response,
     (error) => {
       const status = error.response?.status;
-      if (status === 401) {
-        // The token expired or was revoked. Clear it so the app shows the login
-        // prompt instead of retrying forever with a dead credential.
-        try {
-          localStorage.removeItem('token');
-          localStorage.removeItem('userId');
-          localStorage.removeItem('user');
-        } catch {
-          /* ignore */
+      const isAuthCall = error.config?.url?.startsWith('/auth/');
+      // An expired or revoked token: sign out and go to the login page, instead of
+      // retrying forever with a dead credential. A 401 from /auth/login itself just
+      // means a wrong password and is shown on the form.
+      if (status === 401 && !isAuthCall) {
+        store.dispatch(logout());
+        if (window.location.pathname !== '/login') {
+          window.location.assign('/login');
         }
       }
       return Promise.reject(normaliseError(error));
@@ -49,16 +42,19 @@ const createClient = (timeout) => {
   return client;
 };
 
-/** Collapses axios/server/network failures into one predictable shape for the UI. */
+/**
+ * Collapses axios/server/network failures into one predictable shape for the UI.
+ * Every service answers errors as RFC 7807 problem+json: `detail` is the human-readable
+ * message, `fieldErrors` maps each invalid field to its message.
+ */
 const normaliseError = (error) => {
   const status = error.response?.status ?? null;
   const body = error.response?.data;
 
   return Object.assign(error, {
     status,
-    // Every service returns the same ApiError body, so prefer its message.
     userMessage:
-      body?.message ||
+      body?.detail ||
       (status === 429
         ? `Too many requests. Retry in ${error.response?.headers?.['retry-after'] ?? 'a few'} seconds.`
         : status === 401
@@ -67,8 +63,12 @@ const normaliseError = (error) => {
             ? 'A service is temporarily unavailable. Please try again shortly.'
             : error.code === 'ECONNABORTED'
               ? 'The request timed out.'
-              : 'Something went wrong. Please try again.'),
+              : !error.response
+                ? 'Unable to reach the fitness platform. Check your connection.'
+                : 'Something went wrong. Please try again.'),
     fieldErrors: body?.fieldErrors ?? null,
+    errorCode: body?.errorCode ?? null,
+    requestId: body?.requestId ?? null,
     isPending: status === 202,
     isRateLimited: status === 429,
   });
@@ -76,6 +76,15 @@ const normaliseError = (error) => {
 
 const api = createClient(8000);
 const aiApi = createClient(45000);
+
+// --- Auth ----------------------------------------------------------------------
+
+/** Both resolve to { token, tokenType, expiresAt, user }. */
+export const login = (email, password) =>
+  api.post('/auth/login', { email, password }).then((r) => r.data);
+
+export const register = ({ email, password, firstName, lastName }) =>
+  api.post('/auth/register', { email, password, firstName, lastName }).then((r) => r.data);
 
 // --- Activities -------------------------------------------------------------
 
@@ -95,9 +104,11 @@ export const getActivity = (id) => api.get(`/activities/${id}`).then((r) => r.da
  * 202 here is expected rather than an error. It is surfaced as `pending: true` so
  * the caller can show "still working" instead of a failure.
  */
-export const getActivityRecommendation = (activityId) =>
+export const getActivityRecommendation = (activityId, waitSeconds = 20) =>
   aiApi
-    .get(`/recommendations/activity/${activityId}`)
+    // Long poll: the server holds the request open until the recommendation is stored
+    // (200) or waitSeconds pass (202), instead of the browser polling every few seconds.
+    .get(`/recommendations/activity/${activityId}`, { params: { waitSeconds } })
     .then((r) => ({ pending: false, data: r.data }))
     .catch((error) => {
       if (error.isPending) return { pending: true, data: null };

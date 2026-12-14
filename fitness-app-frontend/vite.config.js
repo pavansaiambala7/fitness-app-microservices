@@ -4,8 +4,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    // Pinned: the Keycloak redirect URI and the gateway CORS allow-list both name
-    // this port, so letting Vite pick another one silently breaks login.
+    // Pinned: the gateway's CORS allow-list names this origin, so letting Vite pick
+    // another port would make every API call fail the browser's CORS check.
     port: 5173,
     strictPort: true,
   },

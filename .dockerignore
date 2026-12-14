@@ -1,0 +1,11 @@
+# Keep the build context small: Docker sends everything not listed here to the daemon.
+.git
+.github
+.vscode
+.idea
+**/target
+**/node_modules
+fitness-app-frontend
+docs
+*.md
+.env

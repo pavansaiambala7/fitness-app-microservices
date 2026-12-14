@@ -14,3 +14,12 @@ spring:
         max-attempts: 10
         max-interval: 10000
       fail-fast: true
+
+eureka:
+  client:
+    # Gateway MVC registers its own ClientHttpRequestFactory. Eureka's default RestTemplate
+    # transport picks that factory up and fails to configure redirects on it ("Unable to set
+    # redirect follow using reflection"), so the gateway could never register or look up
+    # services. The RestClient transport does not have this problem.
+    restclient:
+      enabled: true

@@ -2,16 +2,24 @@ server:
   port: 8083
 
 spring:
-  application:
-    name: ai-service
-  # This service stores recommendations in MongoDB. It does NOT use JPA - the
-  # spring.datasource / spring.jpa block that used to sit here was dead config
-  # (no JPA starter on the classpath) and implied a Postgres dependency that did
-  # not exist. The pgvector connection is configured under rag.vector-store below.
-  data:
-    mongodb:
-      uri: ${MONGO_URI:mongodb://localhost:27017/fitness_ai_db}
-      auto-index-creation: true
+  # Recommendations moved from MongoDB to PostgreSQL; the same database also hosts the
+  # pgvector table when that vector store is enabled.
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/fitness_ai_db}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -19,78 +27,44 @@ spring:
     password: ${RABBITMQ_PASSWORD:guest}
     listener:
       simple:
-        # Bounded redelivery. Combined with the DLQ bound in RabbitMqConfig, a
-        # message that cannot be processed is parked instead of being retried
-        # forever, which is what pinned a consumer thread before.
+        # Two to four consumer threads, each holding at most five unacknowledged messages.
+        concurrency: 2
+        max-concurrency: 4
+        prefetch: 5
+        # Bounded redelivery, then the dead-letter queue (declared in fitness-common).
         retry:
           enabled: true
           max-attempts: 3
           initial-interval: 2s
           multiplier: 2
         default-requeue-rejected: false
+  mvc:
+    async:
+      # Upper bound for the recommendation long poll (the endpoint caps waitSeconds at 30).
+      request-timeout: 35s
 
-eureka:
-  client:
-    serviceUrl:
-      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
-  instance:
-    prefer-ip-address: true
-
-rabbitmq:
-  exchange:
-    name: fitness.exchange
-  queue:
-    name: activity.queue
-  routing:
-    key: activity.tracking
-  dlx:
-    name: fitness.exchange.dlx
-  dlq:
-    name: activity.queue.dlq
-
-gemini:
-  model: ${GEMINI_MODEL:gemini-1.5-flash}
-  timeout-seconds: 45
-  max-retries: 2
-  api:
-    key: ${GEMINI_API_KEY:demo-api-key}
-
-rag:
-  chunking:
-    # Sizes are in WordPiece TOKENS, counted with the embedding model's own
-    # tokenizer - not characters. all-MiniLM-L6-v2 has a 256-token window and
-    # truncates silently past it, so a character-sized chunk can lose its tail
-    # from the vector with no error anywhere.
-    max-segment-tokens: 180
-    max-overlap-tokens: 36
-    min-chunk-chars: 80
-  retrieval:
-    # LangChain4j reports relevance = (cosine + 1) / 2, so 0.5 means cosine 0 and
-    # filters nothing at all. 0.65 corresponds to cosine 0.30, a sensible floor
-    # for topical relevance with this model on short queries.
-    min-relevance: ${RAG_MIN_RELEVANCE:0.65}
-    max-results: 4
-  vector-store:
-    # in-memory (default) or pgvector. In-memory re-embeds on every boot, which
-    # takes a second or two for this corpus and needs no external dependency.
-    type: ${RAG_VECTOR_STORE:in-memory}
-    pgvector:
-      host: ${PGVECTOR_HOST:localhost}
-      # 5433 on the host: docker-compose maps the pgvector container there to
-      # avoid colliding with the user-service Postgres on 5432. The old code
-      # hardcoded 5432 and silently connected to the wrong database.
-      port: ${PGVECTOR_PORT:5433}
-      database: ${PGVECTOR_DB:fitness_vector_db}
-      user: ${PGVECTOR_USER:postgres}
-      password: ${PGVECTOR_PASSWORD:postgres}
-      table: fitness_knowledge_vectors
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
-  endpoint:
-    health:
-      probes:
-        enabled: true
+fitness:
+  ai:
+    gemini:
+      api-key: ${GEMINI_API_KEY:}
+      # gemini-1.5-flash, the previous default, has been retired by Google.
+      model: ${GEMINI_MODEL:gemini-2.5-flash}
+      timeout: 45s
+      max-retries: 2
+    rag:
+      chunking:
+        max-segment-tokens: 180
+        max-overlap-tokens: 36
+        min-chunk-chars: 80
+      retrieval:
+        min-relevance: ${RAG_MIN_RELEVANCE:0.65}
+        max-results: 4
+      vector-store:
+        type: ${RAG_VECTOR_STORE:in-memory}
+        pgvector:
+          host: ${PGVECTOR_HOST:localhost}
+          port: ${PGVECTOR_PORT:5433}
+          database: ${PGVECTOR_DB:fitness_ai_db}
+          user: ${PGVECTOR_USER:postgres}
+          password: ${PGVECTOR_PASSWORD:postgres}
+          table: fitness_knowledge_vectors

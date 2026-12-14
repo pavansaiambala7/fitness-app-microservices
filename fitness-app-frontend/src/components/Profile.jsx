@@ -5,7 +5,9 @@ import {
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { useDispatch } from 'react-redux';
 import { getMyProfile, updateMyProfile } from '../services/api';
+import { updateUser } from '../store/authSlice';
 
 const GENDERS = ['MALE', 'FEMALE', 'OTHER'];
 
@@ -37,8 +39,9 @@ const fieldSx = {
  * something that can compute real targets: BMR and TDEE need weight, height, age
  * and sex, and calorie estimates for a session need bodyweight.
  */
-const Profile = () => {
+const Profile = ({ setupMode = false }) => {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
   const [form, setForm] = useState(null);
   const [targets, setTargets] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -95,6 +98,11 @@ const Profile = () => {
       const updated = await updateMyProfile(payload);
       setTargets(updated.nutritionTargets ?? null);
       setSaved(true);
+      // Keep the signed-in user in the store current (profileComplete, name).
+      dispatch(updateUser(updated));
+      if (setupMode && updated.profileComplete) {
+        navigate('/', { replace: true });
+      }
     } catch (err) {
       setError(err.userMessage);
       setFieldErrors(err.fieldErrors ?? {});
@@ -113,9 +121,11 @@ const Profile = () => {
 
   return (
     <Box sx={{ maxWidth: 1000, mx: 'auto' }}>
-      <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/')} sx={{ mb: 2, color: '#90caf9' }}>
-        Back to dashboard
-      </Button>
+      {!setupMode && (
+        <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/')} sx={{ mb: 2, color: '#90caf9' }}>
+          Back to dashboard
+        </Button>
+      )}
 
       <Grid container spacing={3}>
         <Grid item xs={12} md={7}>
@@ -201,7 +211,7 @@ const Profile = () => {
             <Button type="submit" variant="contained" disabled={saving} fullWidth
               sx={{ mt: 3, py: 1.3, borderRadius: '12px', fontWeight: 700,
                 background: 'linear-gradient(45deg, #2196F3, #21CBF3)' }}>
-              {saving ? 'Saving...' : 'Save profile'}
+              {saving ? 'Saving...' : setupMode ? 'Save and continue' : 'Save profile'}
             </Button>
           </Paper>
         </Grid>
