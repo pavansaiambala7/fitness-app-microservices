@@ -68,7 +68,7 @@ straight to a service port, around the gateway, still needs a valid token.
 | **DTOs, validation & errors** | Validation groups, custom constraints (`@MinimumAge`, `@NotInFuture`, class-level `@ConsistentActivity`), `ValidationMessages.properties`, RFC 7807 `ProblemDetail` everywhere through three layers (advice, filter, `/error`). |
 | **Filters, interceptors, AOP & logging** | Correlation id in the MDC, carried gateway → service → RabbitMQ → consumer. `@LogExecutionTime` and `@Auditable` aspects (audit written in its own transaction). |
 | **Spring Security** | Stateless resource servers with an HS256 decoder pinned to one algorithm, roles from a `roles` claim, `@PreAuthorize` (owner, `ADMIN`, `SERVICE`), BCrypt (cost 12), login hardened against user enumeration and timing attacks, per-IP login rate limit. |
-| **Testing & tooling** | ~250 tests: unit, `@WebMvcTest` slices, `@DataJpaTest`/`@SpringBootTest` against real PostgreSQL and MySQL (Testcontainers), JDK `HttpServer` stubs, concurrency tests, ArchUnit rules. Multi-module Maven, JaCoCo, GitHub Actions. |
+| **Testing & tooling** | ~250 tests: unit, `@WebMvcTest` slices, `@DataJpaTest`/`@SpringBootTest` against real PostgreSQL and MySQL (Testcontainers), JDK `HttpServer` stubs, concurrency tests, ArchUnit rules. Multi-module Maven, JaCoCo. |
 
 ### Domain logic
 
